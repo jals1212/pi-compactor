@@ -1,0 +1,57 @@
+// Session history derived from the branch entries alone (nothing stored): how many compactions the session went
+// through and how much context the last one carries over, to advise when a fresh session would be better.
+// The floor is the context of the session's first assistant turn (system prompt, tools, first request); the baseline is
+// the context of the first assistant turn after the last compaction. The carry-over is the share of a fresh session's
+// room (threshold - floor) that the baseline still uses: with a high carry-over each compaction buys less work.
+
+export interface SessionHistory {
+	compactions: number;
+	/** Context of the branch's first assistant turn, when measured. */
+	floor?: number;
+	/** Context of the first assistant turn after the last compaction, when measured. */
+	baseline?: number;
+}
+
+type Entry = { type?: string; message?: { role?: string; usage?: { input?: number; cacheRead?: number; cacheWrite?: number } } };
+
+/** Tokens the assistant turn was sent: input plus cached input. */
+function contextOf(entry: Entry): number | undefined {
+	const m = entry.message;
+	if (entry.type !== "message" || m?.role !== "assistant" || !m.usage) return undefined;
+	const { input = 0, cacheRead = 0, cacheWrite = 0 } = m.usage;
+	const total = input + cacheRead + cacheWrite;
+	return total > 0 ? total : undefined;
+}
+
+export function sessionHistory(branch: readonly unknown[]): SessionHistory {
+	const history: SessionHistory = { compactions: 0 };
+	let awaitingBaseline = false;
+	for (const e of branch as Entry[]) {
+		if (e?.type === "compaction") {
+			history.compactions++;
+			history.baseline = undefined;
+			awaitingBaseline = true;
+			continue;
+		}
+		const context = contextOf(e);
+		if (context === undefined) continue;
+		if (history.floor === undefined) history.floor = context;
+		if (awaitingBaseline) {
+			history.baseline = context;
+			awaitingBaseline = false;
+		}
+	}
+	return history;
+}
+
+/** Percent of a fresh session's room the last compaction carries over, or undefined when it cannot be measured. */
+export function carryOver(history: SessionHistory, thresholdTokens: number): number | undefined {
+	const { floor, baseline } = history;
+	if (history.compactions === 0 || floor === undefined || baseline === undefined) return undefined;
+	const room = thresholdTokens - floor;
+	if (room <= 0) return undefined;
+	return Math.max(0, ((baseline - floor) / room) * 100);
+}
+
+/** True when a fresh session is advised: `limit` 0 turns the advice off. */
+export const freshStartAdvised = (percent: number | undefined, limit: number) => limit > 0 && percent !== undefined && percent >= limit;

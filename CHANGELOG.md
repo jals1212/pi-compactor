@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Footer counts the session's compactions (`🗜️ 3× · 88k to compact`) and advises `start fresh` when the last compaction carries over at least `freshStartCarryover` (default 25%) of a fresh session's room. Derived from the session entries; nothing new is stored.
+- `/compactor status` reports the session's compactions and carry-over.
+
 ## 0.1.5
 
 First npm release. Phased context compaction for Pi: the agent hands off first, then the press comes down.
