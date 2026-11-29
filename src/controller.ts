@@ -15,7 +15,7 @@ export interface Usage {
 export interface CycleState {
 	phase: Phase;
 	reason?: "threshold" | "manual";
-	/** Tokens when the cycle armed, preflight started, or the last compaction failed. */
+	/** Tokens when the cycle armed, preflight started, or the last compaction failed; undefined until a real measurement exists. */
 	armedAt?: number;
 	preflightAt?: number;
 	preflightTurns: number;
@@ -40,9 +40,9 @@ export function createController() {
 	let s: CycleState = { phase: "idle", preflightTurns: 0 };
 	const reset = () => (s = { phase: "idle", preflightTurns: 0 });
 
-	const startOrCompact = (config: CompactorConfig, usage: Usage, forced: boolean): Decision => {
+	const startOrCompact = (config: CompactorConfig, usage: Usage | undefined, forced: boolean): Decision => {
 		if (config.preflight.enabled) {
-			s = { ...s, phase: "preflight", preflightAt: usage.tokens, preflightTurns: 0, forced };
+			s = { ...s, phase: "preflight", preflightAt: usage?.tokens, preflightTurns: 0, forced };
 			return forced ? { action: "preflight", forced: true } : { action: "preflight" };
 		}
 		s = { ...s, phase: "compacting", forced };
@@ -56,7 +56,10 @@ export function createController() {
 		observe(usage: Usage, config: CompactorConfig): void {
 			if (!config.enabled) return;
 			if (s.phase === "cooldown") {
-				if (usage.tokens - (s.cooldownAt ?? 0) < config.maxDeferTokens) return;
+				// A failure with unknown usage has no baseline yet: the first real measurement becomes it.
+				const cooldownAt = s.cooldownAt ?? usage.tokens;
+				s = { ...s, cooldownAt };
+				if (usage.tokens - cooldownAt < config.maxDeferTokens) return;
 				reset();
 			}
 			if (s.phase === "idle" && usage.percent >= config.softThreshold) s = { phase: "pending", reason: "threshold", armedAt: usage.tokens, preflightTurns: 0 };
@@ -77,7 +80,8 @@ export function createController() {
 					s = { ...s, phase: "compacting" };
 					return { action: "compact", why: "preflight-settled" };
 				}
-				s = { ...s, preflightTurns: s.preflightTurns + 1 };
+				// A preflight requested with unknown usage sets its baseline at the first boundary with a real measurement.
+				s = { ...s, preflightTurns: s.preflightTurns + 1, preflightAt: s.preflightAt ?? usage.tokens };
 				if (usage.tokens - (s.preflightAt ?? usage.tokens) >= config.preflight.budgetTokens) {
 					s = { ...s, phase: "compacting" };
 					return { action: "compact", why: "preflight-budget" };
@@ -98,15 +102,17 @@ export function createController() {
 		},
 
 		/** `/compactor now`: start a cycle regardless of thresholds and `enabled`. */
-		request(usage: Usage, config: CompactorConfig): Decision {
+		/** `/compactor now`; `usage` is undefined when Pi cannot measure it (baselines are then set at the first real boundary). */
+		request(usage: Usage | undefined, config: CompactorConfig): Decision {
 			if (s.phase === "preflight" || s.phase === "compacting") return { action: "none" };
-			s = { phase: "pending", reason: "manual", armedAt: usage.tokens, preflightTurns: 0 };
+			s = { phase: "pending", reason: "manual", armedAt: usage?.tokens, preflightTurns: 0 };
 			return startOrCompact(config, usage, false);
 		},
 
 		/** Pi is about to run its own compaction: may we cancel it in favor of our cycle? */
 		nativeCompaction(reason: "manual" | "threshold" | "overflow", usage: Usage, config: CompactorConfig): "allow" | "cancel" {
-			if (reason !== "threshold" || !config.enabled || s.phase === "compacting") return "allow";
+			// While compacting the handoff is ready; in cooldown our cycle failed and Pi's threshold compaction is the fallback.
+			if (reason !== "threshold" || !config.enabled || s.phase === "compacting" || s.phase === "cooldown") return "allow";
 			return usage.percent < config.hardThreshold + (100 - config.hardThreshold) / 2 ? "cancel" : "allow";
 		},
 
@@ -114,8 +120,8 @@ export function createController() {
 			reset();
 		},
 
-		failed(usage: Usage): void {
-			s = { phase: "cooldown", preflightTurns: 0, cooldownAt: usage.tokens };
+		failed(usage?: Usage): void {
+			s = { phase: "cooldown", preflightTurns: 0, cooldownAt: usage?.tokens };
 		},
 
 		/** The compaction being built was aborted: drop the whole cycle, compacting included. */

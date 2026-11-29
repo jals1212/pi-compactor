@@ -4,6 +4,13 @@
 
 - Footer counts the session's compactions (`🗜️ 3× · 88k to compact`) and advises `start fresh` when the last compaction carries over at least `freshStartCarryover` (default 25%) of a fresh session's room. Derived from the session entries; nothing new is stored.
 - `/compactor status` reports the session's compactions and carry-over.
+- The project file `.pi/compactor.json` is ignored, with a warning, when Pi does not trust the project.
+- Fixed: in TUI/RPC the agent is resumed after a mid-task compaction (Pi's own abort no longer clears the resume).
+- Fixed: Pi's threshold compaction landing after `compaction_ready` now keeps the handoff, emits `compactor:done` and resumes.
+- Fixed: Escape after `compaction_ready` resets the cycle instead of leaving it stuck in `compacting`.
+- Fixed: `/compactor off` stops an armed automatic cycle; `/compactor now` applies the configured strategy in every mode.
+- Fixed: `/compactor now` with unknown usage no longer uses 0 as its baseline (footer showed `preflight 0%`).
+- Fixed: after a failed compaction Pi's threshold compaction is allowed; `tokensBefore` comes from Pi's result.
 
 ## 0.1.5
 
