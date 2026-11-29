@@ -29,7 +29,7 @@ export interface Settings {
 	warnings(): string[];
 }
 
-type Ctx = Pick<ExtensionContext, "cwd" | "hasUI" | "ui" | "model" | "getContextUsage"> & Partial<Pick<ExtensionContext, "sessionManager">>;
+type Ctx = Pick<ExtensionContext, "cwd" | "hasUI" | "ui" | "model" | "getContextUsage"> & Partial<Pick<ExtensionContext, "sessionManager" | "isProjectTrusted">>;
 
 export const modelKey = (model: { provider: string; id: string } | undefined) => (model ? `${model.provider}/${model.id}` : undefined);
 
@@ -45,7 +45,7 @@ export function registerCompactor(pi: ExtensionAPI, options: WireOptions): Compa
 	let lastWarnings = "";
 	let warnings: string[] = [];
 
-	const store = () => createStore({ agentDir: options.agentDir, cwd: ctx?.cwd ?? process.cwd() });
+	const store = () => createStore({ agentDir: options.agentDir, cwd: ctx?.cwd ?? process.cwd(), projectTrusted: ctx?.isProjectTrusted?.() !== false });
 	const notify = (text: string, type: "info" | "warning" | "error" = "info") => {
 		if (ctx?.hasUI) ctx.ui.notify(text, type);
 		else stderr(`[compactor] ${text}\n`);

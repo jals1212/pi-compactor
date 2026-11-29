@@ -1,6 +1,6 @@
 // Settings files: global `<agentDir>/extensions/pi-compactor/config.json` and project `<cwd>/.pi/compactor.json`.
 // Files are storage only; editing goes through `update`, which validates and writes atomically.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkSetting, getPath, setPath, unsetPath, validateLayer, type ConfigLayer } from "./config.ts";
 
@@ -10,6 +10,8 @@ export interface StoreOptions {
 	/** Pi's agent directory (`getAgentDir()`). */
 	agentDir: string;
 	cwd: string;
+	/** `false` when Pi reports the project untrusted: the project file is neither read nor written. Defaults to true. */
+	projectTrusted?: boolean;
 }
 
 export interface Loaded {
@@ -22,10 +24,14 @@ export type UpdateResult = { ok: true } | { ok: false; error: string };
 
 export interface Store {
 	paths: Record<Scope, string>;
+	/** Whether the project layer may be read and written. */
+	projectTrusted: boolean;
 	load(): Loaded;
 	/** Set `key` (dotted) in `scope`, under `models[model]` when given; `undefined` removes it. */
 	update(scope: Scope, key: string, value: unknown, model?: string): UpdateResult;
 }
+
+export const PROJECT_NOT_TRUSTED = "project settings ignored: project not trusted";
 
 const MODEL_REF = /^[^/\s]+\/\S+$/;
 
@@ -44,6 +50,7 @@ function readRaw(path: string): unknown {
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function createStore(options: StoreOptions): Store {
+	const projectTrusted = options.projectTrusted !== false;
 	const paths: Record<Scope, string> = {
 		global: join(options.agentDir, "extensions", "pi-compactor", "config.json"),
 		project: join(options.cwd, ".pi", "compactor.json"),
@@ -64,13 +71,17 @@ export function createStore(options: StoreOptions): Store {
 
 	return {
 		paths,
+		projectTrusted,
 		load() {
 			const warnings: string[] = [];
 			const global = loadScope("global", warnings);
-			const project = loadScope("project", warnings);
+			let project: ConfigLayer = {};
+			if (projectTrusted) project = loadScope("project", warnings);
+			else if (existsSync(paths.project)) warnings.push(PROJECT_NOT_TRUSTED);
 			return { global, project, warnings };
 		},
 		update(scope, key, value, model) {
+			if (scope === "project" && !projectTrusted) return { ok: false, error: `refusing to write ${paths.project}: project not trusted (trust this project in Pi to change its settings)` };
 			const invalid = checkSetting(key, value);
 			if (invalid && (value !== undefined || invalid.startsWith("unknown"))) return { ok: false, error: invalid };
 			if (model !== undefined && !MODEL_REF.test(model)) return { ok: false, error: `model must be provider/modelId (got ${JSON.stringify(model)})` };
