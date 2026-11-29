@@ -10,10 +10,15 @@ const proj = (id: string, message: Record<string, unknown>, messages = [message]
 	messages,
 });
 const user = (id: string, text = "go") => proj(id, { role: "user", content: [{ type: "text", text }] });
-const asst = (id: string, calls: { id: string; name: string; path?: string }[]) =>
+const asst = (id: string, calls: { id: string; name: string; path?: string; offset?: number; limit?: number }[]) =>
 	proj(id, {
 		role: "assistant",
-		content: calls.map((c) => ({ type: "toolCall", id: c.id, name: c.name, arguments: c.path ? { path: c.path } : { command: "ls" } })),
+		content: calls.map((c) => ({
+			type: "toolCall",
+			id: c.id,
+			name: c.name,
+			arguments: c.path ? { path: c.path, ...(c.offset !== undefined ? { offset: c.offset } : {}), ...(c.limit !== undefined ? { limit: c.limit } : {}) } : { command: "ls" },
+		})),
 	});
 const result = (id: string, callId: string, toolName: string, text: string, isError = false) =>
 	proj(id, { role: "toolResult", toolCallId: callId, toolName, content: [{ type: "text", text }], isError });
@@ -66,7 +71,7 @@ test("never prunes inside the last keepRecentTurns turns; a turn starts at a use
 			],
 			{ ...cfg, keepRecentTurns: keep },
 		).edits.map((e) => e.targetId).sort();
-	assert.deepEqual(turns(0), ["t1", "t2", "t3"]);
+	assert.deepEqual(turns(0), ["t1", "t2"], "t3 follows the last assistant message: the model has not seen it");
 	assert.deepEqual(turns(1), ["t1", "t2"]);
 	assert.deepEqual(turns(2), ["t1"]);
 	assert.deepEqual(turns(3), []);
@@ -159,4 +164,52 @@ test("a tool result whose call is unknown uses the recorded tool name; string co
 	const entries = [user("u1"), result("t1", "missing", "grep", big(300)), user("u2")];
 	entries[1].messages = [{ role: "toolResult", toolCallId: "missing", toolName: "grep", content: big(300) }];
 	assert.deepEqual(planPruning(entries, cfg).edits, [edit("t1", stub("grep", 300))]);
+});
+
+test("S5b: keepRecentTurns 0 still protects the tool results after the last assistant message", () => {
+	const unseen = [
+		user("u1"), asst("a1", [{ id: "c1", name: "bash" }]), result("t1", "c1", "bash", big(300)),
+		asst("a2", [{ id: "c2", name: "bash" }, { id: "c3", name: "read", path: "a.ts" }]),
+		result("t2", "c2", "bash", big(900)), result("t3", "c3", "read", big(400)),
+	];
+	const before = frozen(unseen);
+	const plan = planPruning(unseen, { ...cfg, keepRecentTurns: 0 });
+	assert.deepEqual(plan.edits, [edit("t1", stub("bash", 300))]);
+	assert.equal(plan.savedTokens, 300 - Math.ceil(stub("bash", 300).length / 4));
+	assert.deepEqual(unseen, before);
+	// Once the model answered (a later assistant message), the same outputs are old and prunable again.
+	const answered = [...unseen, proj("a3", { role: "assistant", content: [{ type: "text", text: "done" }] })];
+	assert.deepEqual(planPruning(answered, { ...cfg, keepRecentTurns: 0 }).edits.map((e) => e.targetId), ["t2", "t3", "t1"]);
+	// A nonzero keepRecentTurns never lowers the protection either.
+	assert.deepEqual(planPruning(unseen, { ...cfg, keepRecentTurns: 1 }).edits, []);
+});
+
+test("S5c: a read is superseded only by a later read of the same path that covers it", () => {
+	const order = (first: { offset?: number; limit?: number }, second: { offset?: number; limit?: number }) =>
+		planPruning(
+			[
+				user("u1"),
+				asst("a1", [{ id: "c1", name: "read", path: "a.ts", ...first }]),
+				result("t1", "c1", "read", big(200)),
+				asst("a2", [{ id: "c2", name: "bash" }]),
+				result("t2", "c2", "bash", big(900)),
+				asst("a3", [{ id: "c3", name: "read", path: "a.ts", ...second }]),
+				result("t3", "c3", "read", big(150)),
+				user("u2"),
+			],
+			cfg,
+		).edits.map((e) => e.targetId);
+	// Superseded reads go first (t1), otherwise the largest output goes first (t2).
+	assert.deepEqual(order({}, {}), ["t1", "t2", "t3"], "two whole-file reads: the earlier is superseded");
+	assert.deepEqual(order({ offset: 1, limit: 50 }, {}), ["t1", "t2", "t3"], "a whole-file read covers an earlier range");
+	assert.deepEqual(order({ offset: 1, limit: 50 }, { offset: 1, limit: 50 }), ["t1", "t2", "t3"], "the same range covers it");
+	assert.deepEqual(order({}, { offset: 1, limit: 50 }), ["t2", "t1", "t3"], "a later partial read does not cover a whole-file read");
+	assert.deepEqual(order({ offset: 1, limit: 50 }, { offset: 51, limit: 50 }), ["t2", "t1", "t3"], "a different range does not cover it");
+	assert.deepEqual(order({ offset: 1, limit: 50 }, { offset: 1 }), ["t2", "t1", "t3"], "a different limit does not cover it");
+	// Another path never supersedes.
+	const otherPath = planPruning(
+		[user("u1"), asst("a1", [{ id: "c1", name: "read", path: "a.ts" }]), result("t1", "c1", "read", big(200)), asst("a2", [{ id: "c2", name: "bash" }]), result("t2", "c2", "bash", big(900)), asst("a3", [{ id: "c3", name: "read", path: "b.ts" }]), result("t3", "c3", "read", big(150)), user("u2")],
+		cfg,
+	).edits.map((e) => e.targetId);
+	assert.deepEqual(otherPath, ["t2", "t1", "t3"]);
 });

@@ -4,8 +4,9 @@
 // `entries` (a handler's returned `entries` REPLACES the event's, so return `[...event.entries, ...edits]`).
 //
 // Rules: only tool results; at least `minToolResultTokens` (chars/4); never inside the last `keepRecentTurns` turns
-// (a turn starts at a user message); never already pruned (stub marker); superseded reads (a later successful read
-// of the same path) first, then the largest outputs. User/assistant messages are never touched.
+// (a turn starts at a user message) nor in the trailing tool results after the last assistant message (output the
+// model has not seen yet, even with keepRecentTurns 0); never already pruned (stub marker); superseded reads (a later successful read of the same
+// path that covers the earlier one: no offset/limit, or the same range) first, then the largest outputs. User/assistant messages are never touched.
 import type { CompactorConfig } from "./config.ts";
 
 export type PruningConfig = CompactorConfig["pruning"];
@@ -72,6 +73,14 @@ function textOf(content: unknown): string {
 		.join("\n");
 }
 
+/** Range a read covered: `null` = the whole file (no offset and no limit); otherwise the raw offset/limit pair. */
+const rangeArg = (args: Record<string, unknown> | undefined): { offset: unknown; limit: unknown } | null =>
+	args?.offset === undefined && args?.limit === undefined ? null : { offset: args?.offset, limit: args?.limit };
+
+/** A later read covers an earlier one when it read the whole file or exactly the same range. */
+const covers = (later: ReturnType<typeof rangeArg>, earlier: ReturnType<typeof rangeArg>): boolean =>
+	later === null || (earlier !== null && later.offset === earlier.offset && later.limit === earlier.limit);
+
 const pathArg = (args: Record<string, unknown> | undefined): string | null => {
 	const value = args?.path ?? args?.file_path;
 	return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -93,9 +102,11 @@ export function planPruning(
 	// Tool call arguments by call id (for the read path), from the assistant messages as projected.
 	const calls = new Map<string, { name?: string; arguments?: Record<string, unknown> }>();
 	const userIndexes: number[] = [];
+	let lastAssistant = -1;
 	contextEntries.forEach((entry, index) => {
 		const message = entry.sourceEntry?.type === "message" ? entry.sourceEntry.message : undefined;
 		if (message?.role === "user") userIndexes.push(index);
+		if (message?.role === "assistant") lastAssistant = index;
 		for (const projected of entry.messages ?? []) {
 			if (projected.role !== "assistant") continue;
 			for (const block of blocks(projected.content)) {
@@ -108,15 +119,25 @@ export function planPruning(
 	const keep = Math.max(0, Math.floor(config.keepRecentTurns));
 	let protectedFrom = contextEntries.length;
 	if (keep > 0) protectedFrom = userIndexes.length >= keep ? userIndexes[userIndexes.length - keep] : 0;
+	// Results after the last assistant message, with no user message after them, are the model's unanswered tool
+	// output: it has not seen them yet, so never prune them (even with keepRecentTurns 0).
+	const lastUser = userIndexes.length > 0 ? userIndexes[userIndexes.length - 1] : -1;
+	if (lastAssistant >= 0 && lastUser < lastAssistant) protectedFrom = Math.min(protectedFrom, lastAssistant + 1);
 
-	// Latest successful read per path, to flag earlier reads as superseded (protected or small later reads count).
-	const readPaths: (string | null)[] = contextEntries.map((entry) => {
+	// Successful reads with their path and range, to flag earlier reads as superseded (protected or small later
+	// reads count).
+	const reads = contextEntries.map((entry) => {
 		const message = entry.sourceEntry?.type === "message" ? entry.sourceEntry.message : undefined;
 		if (message?.role !== "toolResult" || message.toolName !== "read" || message.isError) return null;
-		return pathArg(calls.get(message.toolCallId ?? "")?.arguments);
+		const args = calls.get(message.toolCallId ?? "")?.arguments;
+		const path = pathArg(args);
+		return path === null ? null : { path, range: rangeArg(args) };
 	});
-	const lastRead = new Map<string, number>();
-	readPaths.forEach((path, index) => path && lastRead.set(path, index));
+	const supersededRead = (index: number): boolean => {
+		const read = reads[index];
+		if (!read) return false;
+		return reads.some((later, j) => j > index && later !== null && later.path === read.path && covers(later.range, read.range));
+	};
 
 	const candidates: Candidate[] = [];
 	contextEntries.forEach((entry, index) => {
@@ -132,7 +153,6 @@ export function planPruning(
 		const tokens = estimateTextTokens(text);
 		if (tokens < config.minToolResultTokens) return;
 		const toolName = original.toolName ?? calls.get(original.toolCallId ?? "")?.name ?? "tool";
-		const path = readPaths[index];
 		const target = pathArg(calls.get(original.toolCallId ?? "")?.arguments);
 		candidates.push({
 			index,
@@ -140,7 +160,7 @@ export function planPruning(
 			toolName,
 			target,
 			tokens,
-			superseded: path !== null && (lastRead.get(path) ?? index) > index,
+			superseded: supersededRead(index),
 		});
 	});
 

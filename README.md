@@ -19,7 +19,7 @@ pi install npm:pi-compactor
 
 ## How it works
 
-1. **Pruning.** When usage crosses `softThreshold`, large old tool outputs are replaced with a short stub. Superseded file reads go first, then the largest outputs. The last `pruning.keepRecentTurns` turns are never touched. If pruning brings usage back under the threshold, nothing else happens.
+1. **Pruning.** When usage crosses `softThreshold`, large old tool outputs are replaced with a short stub. Superseded file reads go first, then the largest outputs. A read counts as superseded only when a later read of the same path covers it (the whole file, or the same `offset`/`limit`). The last `pruning.keepRecentTurns` turns are never touched, and neither is output the model has not seen yet (tool results after the last assistant message), even with `keepRecentTurns: 0`. If pruning brings usage back under the threshold, nothing else happens.
 2. **Safe point.** Compaction never interrupts important work. `safePoint` decides when it may run:
    - `settle` (default): only when the agent has finished.
    - `turn`: between turns, but not while tool calls from that turn are still pending.
@@ -167,7 +167,7 @@ Per-model overrides live under `"models": { "provider/modelId": { ... } }`. Inva
 | `pruning.keepRecentTurns` | `3` | Recent turns never pruned |
 | `pins.originalRequest` | `true` | Keep the original request verbatim |
 | `pins.userCorrections` | `true` | Keep discarded user messages verbatim (newest first, within budget) |
-| `pins.maxTokens` | `4000` | Budget for pins |
+| `pins.maxTokens` | `4000` | Budget for pins. The original request and manual pins are cut to fit it (manual pins together take at most half) and end with `[…truncated by the compactor: pin exceeds pins.maxTokens]` |
 
 ## Agent tools
 

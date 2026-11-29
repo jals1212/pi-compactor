@@ -17,6 +17,9 @@
 - Fixed: `plan` and `now` no longer contradict themselves when automatic compaction is off or the agent is busy.
 - Added: `/compactor pin` warns when a pin exceeds `pins.maxTokens`.
 - Removed: the `/compactor unpin` subcommand, which could only refuse.
+- Fixed: the original request and manual pins are truncated to `pins.maxTokens` with an elision marker instead of ignoring the budget.
+- Fixed: tool results the model has not seen yet are never pruned, even with `pruning.keepRecentTurns: 0`.
+- Fixed: a `read` is superseded only by a later read of the same path that covers it.
 
 ## 0.1.5
 
