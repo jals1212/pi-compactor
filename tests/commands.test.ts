@@ -61,7 +61,7 @@ test("status lists critical sections and settings warnings", async () => {
 });
 
 test("status reports the last compaction from compactor:done", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	api.settings.store().update("global", "strategy", "handoff-only");
 	f.setPercent(75);
 	await f.fire("agent_before_settle", settle());
@@ -94,6 +94,7 @@ test("now compacts directly when preflight is off", async () => {
 	await f.command("now");
 	assert.equal(f.compacts.length, 1);
 	assert.match(last(f)[0], /compacting/);
+	await f.settled();
 });
 
 test("now while a cycle runs does not start another", async () => {

@@ -1,22 +1,15 @@
 // Audit S4a-S4f: config validation, quoting, integers and the hardened config writer.
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { parseValue, validateLayer } from "../src/config.ts";
 import { createStore } from "../src/store.ts";
 import { registerCompactor } from "../src/wire.ts";
-import { fakePi, pick } from "./helpers.ts";
-
-const scratch: string[] = [];
-after(() => {
-	for (const dir of scratch) rmSync(dir, { recursive: true, force: true });
-});
+import { fakePi, pick, tempDir } from "./helpers.ts";
 
 function dirs() {
-	const root = mkdtempSync(join(tmpdir(), "compactor-audit-"));
-	scratch.push(root);
+	const root = tempDir("compactor-audit-");
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
 	mkdirSync(cwd, { recursive: true });
@@ -181,7 +174,6 @@ test("S4e: malformed references are still rejected", () => {
 
 test("S4e: the editor edits the scope of a model whose id has spaces", async () => {
 	const f = fakePi({ model: { provider: "my provider", id: "model x", contextWindow: 200_000 } });
-	scratch.push(dirname(f.agentDir));
 	const api = registerCompactor(f.pi, { agentDir: f.agentDir, stderr: (t) => void f.stderr.push(t) });
 	await f.fire("session_start", { reason: "startup" });
 	f.answers(pick("model my provider/model x (global"), pick("softThreshold"), pick("Edit"), "40", undefined);
@@ -214,7 +206,6 @@ test("S4f: reset of a key that is not set leaves the file byte for byte", () => 
 
 test("S4f: the editor's Reset on a missing file creates no file", async () => {
 	const f = fakePi();
-	scratch.push(dirname(f.agentDir));
 	const api = registerCompactor(f.pi, { agentDir: f.agentDir, stderr: (t) => void f.stderr.push(t) });
 	await f.fire("session_start", { reason: "startup" });
 	f.answers(pick("global"), pick("strategy"), pick("Reset"), undefined);

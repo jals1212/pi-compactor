@@ -116,7 +116,7 @@ test("changing a setting in /compactor settings updates the distance", async () 
 });
 
 test("the status follows the phase with the usage percent, and returns to the idle text after compaction", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	api.settings.store().update("global", "strategy", "handoff-only");
 	f.setPercent(75);
 	await f.fire("turn_end", turnEnd(2));
@@ -136,7 +136,7 @@ test("the status follows the phase with the usage percent, and returns to the id
 });
 
 test("a failed compaction shows the cooldown", async () => {
-	const { f } = await setup();
+	const { f } = await setup({ mode: "print" });
 	f.setPercent(75);
 	await f.fire("agent_before_settle", settle());
 	await f.tool("compaction_ready", { handoff: "Goal: x" });

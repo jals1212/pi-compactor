@@ -43,7 +43,11 @@ jobs:
           [ "$version" = "$declared" ] || { echo "::error::Tag $GITHUB_REF_NAME, package.json $declared"; exit 1; }
           grep -q "^## $version$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no ## $version section"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - run: npm test
+      # Dependency install scripts never run in the release job; the checks do not need them.
+      - run: npm ci --ignore-scripts
+      # The type check (tsc --noEmit against the pinned Pi) runs first, then node --test: nothing is staged unless both pass.
+      - name: Type check and tests
+        run: npm test
       - name: Stage the release (approve it on npm with 2FA)
         env:
           VERSION: ${{ steps.which.outputs.version }}
