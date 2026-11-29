@@ -3,7 +3,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import type { CompactorConfig } from "./config.ts";
 import { manualPins, PIN_TYPE, type Cycle } from "./cycle.ts";
 import { CHANNELS } from "./protocol.ts";
-import { carryOver, freshStartAdvised, sessionHistory } from "./history.ts";
+import { measureSession } from "./history.ts";
 import { runSettingsEditor } from "./settings-ui.ts";
 import type { Settings } from "./wire.ts";
 
@@ -75,14 +75,18 @@ function describeLast(done: DonePayload | undefined): string {
 	return `last compaction: ${parts.join(" · ")}`;
 }
 
-function describeSession(ctx: CommandCtx, config: CompactorConfig, window: number): string {
-	const history = sessionHistory(ctx.sessionManager?.getBranch?.() ?? []);
-	const head = `session: ${count(history.compactions, "compaction")}`;
-	const percent = carryOver(history, (config.softThreshold / 100) * window);
-	if (percent === undefined) return head;
-	const limit = config.freshStartCarryover > 0 ? ` (start fresh at ${config.freshStartCarryover}%)` : "";
-	const advice = freshStartAdvised(percent, config.freshStartCarryover) ? " · start fresh advised" : "";
-	return `${head} · carry-over ${Math.round(percent)}% of a fresh session's room${limit}${advice}`;
+function describeSession(ctx: CommandCtx, config: CompactorConfig, contextWindow: number): string {
+	const session = measureSession(ctx.sessionManager?.getBranch?.() ?? [], {
+		softThreshold: config.softThreshold,
+		contextWindow,
+		freshStartCarryover: config.freshStartCarryover,
+	});
+	const head = `session: ${count(session.compactions, "compaction")}`;
+	if (session.compactions === 0) return head;
+	if (session.carryOver === undefined) return `${head} · carry-over measured after the next turn`;
+	const limitNote = config.freshStartCarryover > 0 ? ` (start fresh at ${config.freshStartCarryover}%)` : "";
+	const adviceNote = session.freshStart ? " · start fresh advised" : "";
+	return `${head} · carry-over ${session.carryOver}% of a fresh session's room${limitNote}${adviceNote}`;
 }
 
 export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {

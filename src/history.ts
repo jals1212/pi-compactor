@@ -47,11 +47,32 @@ export function sessionHistory(branch: readonly unknown[]): SessionHistory {
 /** Percent of a fresh session's room the last compaction carries over, or undefined when it cannot be measured. */
 export function carryOver(history: SessionHistory, thresholdTokens: number): number | undefined {
 	const { floor, baseline } = history;
-	if (history.compactions === 0 || floor === undefined || baseline === undefined) return undefined;
+	// No compaction means no baseline, so this also covers a session that never compacted.
+	if (floor === undefined || baseline === undefined) return undefined;
 	const room = thresholdTokens - floor;
 	if (room <= 0) return undefined;
 	return Math.max(0, ((baseline - floor) / room) * 100);
 }
 
-/** True when a fresh session is advised: `limit` 0 turns the advice off. */
-export const freshStartAdvised = (percent: number | undefined, limit: number) => limit > 0 && percent !== undefined && percent >= limit;
+export interface SessionMeasure {
+	compactions: number;
+	/** Carry-over as the whole percent that is shown; undefined until a turn after the last compaction measured it. */
+	carryOver?: number;
+	/** The shown carry-over reached the limit (and the limit is not 0). */
+	freshStart: boolean;
+}
+
+/**
+ * The single place that turns the branch and the config into what the footer and `/compactor status` show.
+ * The advice is decided on the rounded percent, so the shown number and the advice never disagree.
+ */
+export function measureSession(
+	branch: readonly unknown[],
+	options: { softThreshold: number; contextWindow: number; freshStartCarryover: number },
+): SessionMeasure {
+	const history = sessionHistory(branch);
+	const raw = carryOver(history, (options.softThreshold / 100) * options.contextWindow);
+	const shown = raw === undefined ? undefined : Math.round(raw);
+	const freshStart = options.freshStartCarryover > 0 && shown !== undefined && shown >= options.freshStartCarryover;
+	return { compactions: history.compactions, carryOver: shown, freshStart };
+}

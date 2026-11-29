@@ -58,6 +58,8 @@ With a UI, the footer always shows a `🗜️` status (status key `compactor`). 
 | Right after a compaction, until Pi reports usage again | `🗜️ compacted from 208k` (`🗜️ compacted` when the size is unknown) |
 | Usage not known yet (other cases) | `🗜️ measuring` |
 
+The status updates at each turn end and settle, on session start and model change, and after every `/compactor` command (including settings and on/off).
+
 ### Compaction count
 
 Once the session has compacted, the status starts with how many compactions the current branch went through, followed by `·` and the state from the table above. The count is read from the session itself, so it survives `/reload` and restarts, and a fork counts only the compactions of its own branch. With no compactions yet the status has no count, exactly as above.
@@ -78,10 +80,10 @@ The compactor measures this from the session entries alone; nothing extra is sto
 
 - **Floor**: the context of the session's first assistant turn (system prompt, tools, first request). This is what any new session costs.
 - **Baseline**: the context of the first assistant turn after the last compaction. This is what the session costs now.
-- **Room**: `softThreshold` tokens of the model's window minus the floor. This is the space a new session has before its first compaction.
+- **Room**: the token count at `softThreshold` (a percent of the model's window) minus the floor. With a 1M window and `softThreshold: 40` the cycle starts at 400k tokens, so the room is `400k - floor`. This is the space a new session has before its first compaction.
 - **Carry-over**: `(baseline - floor) / room`. The share of that room the last compaction still takes.
 
-When the carry-over reaches `freshStartCarryover` (default `25`%), the footer adds `start fresh`. The baseline is only known after the first turn that follows a compaction, so the advice never shows right after compacting; it shows from the next turn on.
+The carry-over is rounded to a whole percent, and the advice is decided on that rounded number, so what you read always matches the advice: when it reaches `freshStartCarryover` (default `25`%), the footer adds `start fresh`. The baseline is only known after the first turn that follows a compaction, so the advice never shows right after compacting; it shows from the next turn on.
 
 **Example 1, large window, no advice.** A model with a 1M window and `softThreshold: 40` compacts at 400k. The session started at 60k (floor) and, after its third compaction, the next turn measured 105k (baseline).
 
@@ -110,12 +112,13 @@ The advice never resets anything; you decide when. The cheapest moment is a task
 ```text
 session: 3 compactions · carry-over 13% of a fresh session's room (start fresh at 25%)
 session: 3 compactions · carry-over 56% of a fresh session's room (start fresh at 25%) · start fresh advised
+session: 3 compactions · carry-over measured after the next turn
 session: 0 compactions
 ```
 
-Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advises earlier, a higher one later, and `0` turns the advice off (the count stays).
+The third line appears right after a compaction, until the next turn measures the new baseline.
 
-The status updates at each turn end and settle, on session start and model change, and after every `/compactor` command (including settings and on/off).
+Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advises earlier, a higher one later, and `0` turns the advice off (the count stays).
 
 ## Commands
 

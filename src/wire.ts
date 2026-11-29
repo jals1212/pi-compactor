@@ -7,7 +7,7 @@ import { registerCycle, type Cycle } from "./cycle.ts";
 import { registerCommands, type CommandCtx } from "./commands.ts";
 import { createStatus, STATUS_KEY, type StatusView } from "./status.ts";
 import { CHANNELS } from "./protocol.ts";
-import { carryOver, freshStartAdvised, sessionHistory } from "./history.ts";
+import { measureSession } from "./history.ts";
 
 export interface WireOptions {
 	agentDir: string;
@@ -76,10 +76,12 @@ export function registerCompactor(pi: ExtensionAPI, options: WireOptions): Compa
 		const u = ctx.getContextUsage?.();
 		const usage = u && u.tokens !== null && u.percent !== null ? { tokens: u.tokens, percent: u.percent, contextWindow: u.contextWindow } : undefined;
 		if (usage) compactedFrom = undefined;
-		const history = sessionHistory(ctx.sessionManager?.getBranch?.() ?? []);
-		const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0;
-		const freshStart = freshStartAdvised(carryOver(history, (config.softThreshold / 100) * window), config.freshStartCarryover);
-		status.update({ ...cycleView, enabled: config.enabled, softThreshold: config.softThreshold, usage, compactedFrom, compactions: history.compactions, freshStart });
+		const session = measureSession(ctx.sessionManager?.getBranch?.() ?? [], {
+			softThreshold: config.softThreshold,
+			contextWindow: usage?.contextWindow ?? ctx.model?.contextWindow ?? 0,
+			freshStartCarryover: config.freshStartCarryover,
+		});
+		status.update({ ...cycleView, enabled: config.enabled, softThreshold: config.softThreshold, usage, compactedFrom, compactions: session.compactions, freshStart: session.freshStart });
 	};
 	/** Right after a compaction Pi reports no usage; the footer says so until usage is known again. */
 	let compactedFrom: number | null | undefined;

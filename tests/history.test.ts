@@ -63,11 +63,45 @@ test("freshStartCarryover 0 turns the advice off", async () => {
 	assert.equal(last(f), "🗜️ 1× · 60k to compact");
 });
 
-test("the count also shows while a cycle runs and right after compacting", async () => {
+test("the count also shows while a cycle runs", async () => {
 	const f = await setup([user, assistant(10_000), compaction(70_000), user, assistant(15_000)]);
 	f.setPercent(75);
 	await f.fire("turn_end", { outcome: "completed", toolResults: [], entries: [], continue: false });
 	assert.match(last(f)!, /^🗜️ 1× · (pending|preflight) 75%$/);
+});
+
+test("the count also shows right after compacting, before usage is known again", async () => {
+	const f = await setup([user, assistant(10_000), compaction(70_000), user, assistant(15_000)]);
+	f.entries.push(compaction(70_000));
+	f.setPercent(null);
+	await f.fire("session_compact", { reason: "manual" });
+	assert.equal(last(f), "🗜️ 2× · compacted");
+});
+
+test("the advice is decided on the shown percent, so 24.6% shown as 25% advises", async () => {
+	// (24,760 - 10,000) / 60,000 = 24.6%
+	const f = await setup([user, assistant(10_000), compaction(70_000), user, assistant(24_760)]);
+	assert.equal(last(f), "🗜️ 1× · start fresh · 60k to compact");
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("carry-over 25% of a fresh session's room (start fresh at 25%) · start fresh advised"), text);
+});
+
+test("24.4% shows as 24% and does not advise", async () => {
+	// (24,640 - 10,000) / 60,000 = 24.4%
+	const f = await setup([user, assistant(10_000), compaction(70_000), user, assistant(24_640)]);
+	assert.equal(last(f), "🗜️ 1× · 60k to compact");
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("session: 1 compaction · carry-over 24% of a fresh session's room (start fresh at 25%)"), text);
+	assert.ok(!text.includes("start fresh advised"), text);
+});
+
+test("/compactor status explains a carry-over not measured yet", async () => {
+	const f = await setup([user, assistant(10_000), compaction(70_000)]);
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("session: 1 compaction · carry-over measured after the next turn"), text);
 });
 
 test("/compactor status reports the session's compactions and carry-over", async () => {
