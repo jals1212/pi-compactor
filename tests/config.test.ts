@@ -49,7 +49,7 @@ test("an invalid value is warned and ignored, keeping the lower layer", () => {
 
 test("unknown keys are warned", () => {
 	const { warnings } = resolve({ softTreshold: 60 } as ConfigLayer);
-	assert.deepEqual(warnings, ["global: unknown setting softTreshold; ignored"]);
+	assert.deepEqual(warnings, ["global: unknown setting \"softTreshold\"; ignored"]);
 });
 
 test("soft threshold at or above hard is adjusted below it, with a warning", () => {
@@ -64,7 +64,7 @@ test("validateLayer reports model override problems with their scope", () => {
 	assert.deepEqual(layer, { models: {} });
 	assert.deepEqual(warnings, [
 		"global: model key \"opus\" must be provider/modelId; ignored",
-		"global model a/b: safePoint must be one of settle, turn, any (got \"never\"); ignored",
+		"global model \"a/b\": safePoint must be one of settle, turn, any (got \"never\"); ignored",
 	]);
 });
 

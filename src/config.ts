@@ -63,7 +63,7 @@ export const DEFAULTS: CompactorConfig = {
 };
 
 type Kind =
-	| { type: "number"; min: number; max: number }
+	| { type: "number"; min: number; max: number; integer?: true }
 	| { type: "enum"; values: readonly string[] }
 	| { type: "boolean" }
 	| { type: "model" }
@@ -75,7 +75,8 @@ export interface Field {
 	description: string;
 }
 
-const MODEL_REF = /^[^/\s]+\/\S+$/;
+/** `provider/modelId`: any provider before the first slash, any non-empty id after it (ids may hold spaces or slashes). */
+export const MODEL_REF = /^[^/]+\/.+$/;
 
 /** Every setting, in display order; the TUI and validation are driven by this table. */
 export const FIELDS: readonly Field[] = [
@@ -84,19 +85,19 @@ export const FIELDS: readonly Field[] = [
 	{ key: "hardThreshold", kind: { type: "number", min: 2, max: 100 }, description: "Context % that stops waiting for a safe point" },
 	{ key: "strategy", kind: { type: "enum", values: ["summary", "hybrid", "handoff-only"] }, description: "What survives compaction" },
 	{ key: "safePoint", kind: { type: "enum", values: ["settle", "turn", "any"] }, description: "When a pending compaction may run" },
-	{ key: "maxDeferTokens", kind: { type: "number", min: 0, max: 1_000_000 }, description: "Max growth (tokens) while waiting" },
+	{ key: "maxDeferTokens", kind: { type: "number", min: 0, max: 1_000_000, integer: true }, description: "Max growth (tokens) while waiting" },
 	{ key: "summaryModel", kind: { type: "model" }, description: "provider/modelId for summaries (empty: session model)" },
 	{ key: "freshStartCarryover", kind: { type: "number", min: 0, max: 100 }, description: "Carry-over % that advises a fresh session (0: off)" },
 	{ key: "preflight.enabled", kind: { type: "boolean" }, description: "Ask the agent for a handoff before compacting" },
-	{ key: "preflight.maxTurns", kind: { type: "number", min: 1, max: 20 }, description: "Max agent turns for preflight" },
-	{ key: "preflight.budgetTokens", kind: { type: "number", min: 500, max: 200_000 }, description: "Max tokens preflight may add" },
+	{ key: "preflight.maxTurns", kind: { type: "number", min: 1, max: 20, integer: true }, description: "Max agent turns for preflight" },
+	{ key: "preflight.budgetTokens", kind: { type: "number", min: 500, max: 200_000, integer: true }, description: "Max tokens preflight may add" },
 	{ key: "preflight.template", kind: { type: "text" }, description: "Preflight instructions (empty: built-in)" },
 	{ key: "pruning.enabled", kind: { type: "boolean" }, description: "Prune old large tool results first" },
-	{ key: "pruning.minToolResultTokens", kind: { type: "number", min: 100, max: 1_000_000 }, description: "Min tool result size to prune (tokens)" },
-	{ key: "pruning.keepRecentTurns", kind: { type: "number", min: 0, max: 100 }, description: "Recent turns never pruned" },
+	{ key: "pruning.minToolResultTokens", kind: { type: "number", min: 100, max: 1_000_000, integer: true }, description: "Min tool result size to prune (tokens)" },
+	{ key: "pruning.keepRecentTurns", kind: { type: "number", min: 0, max: 100, integer: true }, description: "Recent turns never pruned" },
 	{ key: "pins.originalRequest", kind: { type: "boolean" }, description: "Keep the original request verbatim" },
 	{ key: "pins.userCorrections", kind: { type: "boolean" }, description: "Keep user corrections verbatim" },
-	{ key: "pins.maxTokens", kind: { type: "number", min: 0, max: 100_000 }, description: "Max tokens for pins" },
+	{ key: "pins.maxTokens", kind: { type: "number", min: 0, max: 100_000, integer: true }, description: "Max tokens for pins" },
 ];
 
 const FIELD_BY_KEY = new Map(FIELDS.map((f) => [f.key, f]));
@@ -105,7 +106,7 @@ const GROUPS = new Set(FIELDS.filter((f) => f.key.includes(".")).map((f) => f.ke
 export function describeKind(kind: Kind): string {
 	switch (kind.type) {
 		case "number":
-			return `a number from ${kind.min} to ${kind.max}`;
+			return `${kind.integer ? "an integer" : "a number"} from ${kind.min} to ${kind.max}`;
 		case "enum":
 			return `one of ${kind.values.join(", ")}`;
 		case "boolean":
@@ -120,7 +121,7 @@ export function describeKind(kind: Kind): string {
 function checkValue(field: Field, value: unknown): string | undefined {
 	const k = field.kind;
 	const ok =
-		(k.type === "number" && typeof value === "number" && Number.isFinite(value) && value >= k.min && value <= k.max) ||
+		(k.type === "number" && typeof value === "number" && (!k.integer || Number.isInteger(value)) && value >= k.min && value <= k.max) ||
 		(k.type === "enum" && typeof value === "string" && k.values.includes(value)) ||
 		(k.type === "boolean" && typeof value === "boolean") ||
 		(k.type === "model" && (value === null || (typeof value === "string" && MODEL_REF.test(value)))) ||
@@ -136,6 +137,17 @@ export function checkSetting(key: string, value: unknown): string | undefined {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Whitespace-only text carries no instructions: it means "unset" (null), like empty text. */
+function normalize(field: Field, value: unknown): unknown {
+	return field.kind.type === "text" && typeof value === "string" && value.trim() === "" ? null : value;
+}
+
+/** Warning for a flat `"group.key"` entry, which would otherwise be ignored silently. */
+function dottedKeyWarning(scope: string, key: string): string {
+	const [group, sub] = key.split(".");
+	return `${scope}: ${JSON.stringify(key)} is a dotted key; use nested objects ({${JSON.stringify(group)}: {${JSON.stringify(sub)}: ...}}); ignored`;
+}
+
 function validateValues(raw: Record<string, unknown>, scope: string, warnings: string[], allowModels: boolean): ConfigLayer {
 	const out: ConfigLayer = {};
 	for (const [key, value] of Object.entries(raw)) {
@@ -147,23 +159,27 @@ function validateValues(raw: Record<string, unknown>, scope: string, warnings: s
 			}
 			for (const [sub, subValue] of Object.entries(value)) {
 				const field = FIELD_BY_KEY.get(`${key}.${sub}`);
-				if (!field) warnings.push(`${scope}: unknown setting ${key}.${sub}; ignored`);
+				if (!field) warnings.push(`${scope}: unknown setting ${JSON.stringify(`${key}.${sub}`)}; ignored`);
 				else {
 					const error = checkValue(field, subValue);
 					if (error) warnings.push(`${scope}: ${error}; ignored`);
-					else Object.assign(out, setPath(out, field.key, subValue));
+					else Object.assign(out, setPath(out, field.key, normalize(field, subValue)));
 				}
 			}
 			continue;
 		}
 		const field = FIELD_BY_KEY.get(key);
 		if (!field) {
-			warnings.push(`${scope}: unknown setting ${key}; ignored`);
+			warnings.push(`${scope}: unknown setting ${JSON.stringify(key)}; ignored`);
+			continue;
+		}
+		if (key.includes(".")) {
+			warnings.push(dottedKeyWarning(scope, key));
 			continue;
 		}
 		const error = checkValue(field, value);
 		if (error) warnings.push(`${scope}: ${error}; ignored`);
-		else (out as Record<string, unknown>)[key] = value;
+		else (out as Record<string, unknown>)[key] = normalize(field, value);
 	}
 	return out;
 }
@@ -182,9 +198,9 @@ export function validateLayer(raw: unknown, scope: string): { layer: ConfigLayer
 			layer.models = {};
 			for (const [model, values] of Object.entries(raw.models)) {
 				if (!MODEL_REF.test(model)) warnings.push(`${scope}: model key ${JSON.stringify(model)} must be provider/modelId; ignored`);
-				else if (!isObject(values)) warnings.push(`${scope} model ${model}: overrides must be an object; ignored`);
+				else if (!isObject(values)) warnings.push(`${scope} model ${JSON.stringify(model)}: overrides must be an object; ignored`);
 				else {
-					const valid = validateValues(values, `${scope} model ${model}`, warnings, false);
+					const valid = validateValues(values, `${scope} model ${JSON.stringify(model)}`, warnings, false);
 					if (Object.keys(valid).length > 0) layer.models[model] = valid;
 				}
 			}
@@ -235,6 +251,12 @@ export function getPath(obj: unknown, path: string): unknown {
 	return cur;
 }
 
+/** `value` as stored for `key`: whitespace-only text becomes null. Invalid values pass through unchanged. */
+export function normalizeValue(key: string, value: unknown): unknown {
+	const field = FIELD_BY_KEY.get(key);
+	return field ? normalize(field, value) : value;
+}
+
 /** Copy of `obj` with `path` set; inputs are never mutated. */
 export function setPath<T extends object>(obj: T, path: string, value: unknown): T {
 	const [head, ...rest] = path.split(".");
@@ -264,7 +286,8 @@ export function parseValue(key: string, text: string): { ok: true; value: unknow
 	let value: unknown = text;
 	switch (field.kind.type) {
 		case "number":
-			value = t === "" ? Number.NaN : Number(t);
+			// Plain decimal only: no hex, binary or exponent forms. Integer settings take whole numbers.
+			value = (field.kind.integer ? /^[+-]?\d+$/ : /^[+-]?(\d+(\.\d*)?|\.\d+)$/).test(t) ? Number(t) : Number.NaN;
 			if (Number.isNaN(value)) return { ok: false, error: `${key} must be ${describeKind(field.kind)} (got ${JSON.stringify(text)})` };
 			break;
 		case "boolean":
@@ -274,7 +297,7 @@ export function parseValue(key: string, text: string): { ok: true; value: unknow
 			value = t === "" ? null : t;
 			break;
 		case "text":
-			value = text === "" ? null : text;
+			value = text.trim() === "" ? null : text;
 			break;
 		case "enum":
 			value = t;

@@ -20,6 +20,11 @@
 - Fixed: the original request and manual pins are truncated to `pins.maxTokens` with an elision marker instead of ignoring the budget.
 - Fixed: tool results the model has not seen yet are never pruned, even with `pruning.keepRecentTurns: 0`.
 - Fixed: a `read` is superseded only by a later read of the same path that covers it.
+- Fixed: flat dotted keys (`"preflight.maxTurns"`) warn "use nested objects" instead of being silently ignored.
+- Fixed: config writes use a random exclusive temp file, fsync, keep symlinks and file mode (0600 for new files), and never follow a project symlink outside the project.
+- Fixed: config warnings quote unknown keys and model names; a UTF-8 BOM is accepted; a non-object `models` is rejected instead of mangled.
+- Fixed: model ids with spaces are valid; resetting an unset setting writes nothing; a whitespace-only `preflight.template` means the built-in one.
+- Changed: count and token settings must be whole decimal numbers (`2.5`, `0x20`, `0b11` are rejected); percent settings still accept fractions.
 
 ## 0.1.5
 
