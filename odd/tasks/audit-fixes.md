@@ -39,11 +39,13 @@ Each fix gets a regression test through the public interface (wire/commands/even
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
 | T1 | S1 | worker (wave 1); verified PASS | bdfae03 |
-| T2 | S2a-S2h | worker (wave 1) | |
-| T3 | S4a-S4f | worker (wave 2) | |
-| T4 | S5a-S5c | worker (wave 2) | |
-| T5 | S6a-S6e | worker (wave 2) | |
+| T2 | S2a-S2h | worker (wave 1), S2e finished inline | bd5bcf3 |
+| T3 | S4a-S4f | worker (wave 2) + parent symlink/percent fixes | d6f143c |
+| T4 | S5a-S5c | worker (wave 2) | e8970ed |
+| T5 | S6a-S6e + S5a pin warning | worker (wave 2) | e288f7a |
 | T6 | S3 | worker (wave 3, alone: touches all tests) | |
+
+Slice boundary: the branch passed ~400 authored lines at bdfae03 (565) and reached 1045 at bd5bcf3; the delivery shape (one PR or chained PRs, e.g. feature 44d79a2..b61ac3b, then T1, T2, waves 2-3) is the user's decision at publish time.
 
 ## Log
 
