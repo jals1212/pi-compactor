@@ -2,7 +2,7 @@
 // Files are storage only; editing goes through `update`, which validates and writes atomically.
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { checkSetting, getPath, MODEL_REF, normalizeValue, setPath, unsetPath, validateLayer, type ConfigLayer } from "./config.ts";
 
 export type Scope = "global" | "project";
@@ -57,13 +57,29 @@ function writeTarget(path: string): string {
 		let current = path;
 		for (let hops = 0; hops < 40; hops++) {
 			try {
-				if (!lstatSync(current).isSymbolicLink()) return current;
+				if (!lstatSync(current).isSymbolicLink()) return realMissing(current);
 				current = resolve(dirname(current), readlinkSync(current));
 			} catch {
-				return current;
+				return realMissing(current);
 			}
 		}
-		return path;
+		return realMissing(path);
+	}
+}
+
+/** A path that does not exist yet, with the symlinks of its deepest existing ancestor resolved (a symlinked `.pi` directory included). */
+function realMissing(path: string): string {
+	const rest: string[] = [];
+	let dir = resolve(path);
+	for (;;) {
+		try {
+			return join(realpathSync(dir), ...rest);
+		} catch {
+			const parent = dirname(dir);
+			if (parent === dir) return resolve(path);
+			rest.unshift(basename(dir));
+			dir = parent;
+		}
 	}
 }
 

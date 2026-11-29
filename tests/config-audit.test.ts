@@ -285,3 +285,16 @@ test("S4f: percent settings keep accepting fractions; counts and tokens stay int
 	assert.deepEqual(parseValue("softThreshold", "0x20"), { ok: false, error: 'softThreshold must be a number from 1 to 99 (got "0x20")' });
 	assert.deepEqual(parseValue("preflight.maxTurns", "2.5"), { ok: false, error: 'preflight.maxTurns must be an integer from 1 to 20 (got "2.5")' });
 });
+
+test("S4b: a project .pi directory symlinked outside the project never receives a new file", () => {
+	const { root, cwd, store } = dirs();
+	const out = join(root, "out");
+	mkdirSync(out);
+	symlinkSync(out, join(cwd, ".pi"));
+	for (const model of [undefined, "a/b c"]) {
+		const result = store.update("project", "softThreshold", 33, model);
+		assert.equal(result.ok, false);
+		assert.match((result as { error: string }).error, /it links outside the project/);
+	}
+	assert.deepEqual(readdirSync(out), []);
+});
