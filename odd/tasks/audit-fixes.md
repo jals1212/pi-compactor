@@ -38,7 +38,7 @@ Each fix gets a regression test through the public interface (wire/commands/even
 
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1 | worker (wave 1) | |
+| T1 | S1 | worker (wave 1); verified PASS | bdfae03 |
 | T2 | S2a-S2h | worker (wave 1) | |
 | T3 | S4a-S4f | worker (wave 2) | |
 | T4 | S5a-S5c | worker (wave 2) | |
