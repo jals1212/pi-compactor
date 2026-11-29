@@ -1,9 +1,9 @@
-// `/compactor` command: status, now, off/on, plan, pin/unpin, settings (TUI editor in settings-ui.ts).
+// `/compactor` command: status, now, off/on, plan, pin, settings (TUI editor in settings-ui.ts).
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { CompactorConfig } from "./config.ts";
 import { manualPins, PIN_TYPE, type Cycle } from "./cycle.ts";
 import { CHANNELS } from "./protocol.ts";
-import { measureSession } from "./history.ts";
+import { lastCompaction, measureSession } from "./history.ts";
 import { runSettingsEditor } from "./settings-ui.ts";
 import type { Settings } from "./wire.ts";
 
@@ -28,8 +28,7 @@ const SUBCOMMANDS: { name: string; usage: string; description: string }[] = [
 	{ name: "off", usage: "/compactor off", description: "turn automatic compaction off (project file)" },
 	{ name: "on", usage: "/compactor on", description: "turn automatic compaction on (project file)" },
 	{ name: "plan", usage: "/compactor plan", description: "describe what the next compaction would do" },
-	{ name: "pin", usage: "/compactor pin [text]", description: "pin text so it survives every compaction; no text lists the pins" },
-	{ name: "unpin", usage: "/compactor unpin <n>", description: "remove a pin (pins are cleared by a new session)" },
+	{ name: "pin", usage: "/compactor pin [text]", description: "pin text so it survives every compaction; no text lists the pins (pins are cleared by a new session)" },
 	{ name: "settings", usage: "/compactor settings", description: "edit every setting in the TUI (global, project or model scope)" },
 ];
 
@@ -89,6 +88,14 @@ function describeSession(ctx: CommandCtx, config: CompactorConfig, contextWindow
 	return `${head} · carry-over ${session.carryOver}% of a fresh session's room${limitNote}${adviceNote}`;
 }
 
+/** The last compaction as recorded in the session branch, so it survives /reload. */
+function fromBranch(ctx: CommandCtx): DonePayload | undefined {
+	const last = lastCompaction(ctx.sessionManager?.getBranch?.() ?? []);
+	if (!last) return undefined;
+	const c = last.compactor as NonNullable<DonePayload["compactor"]> & { reason?: string; why?: string };
+	return { reason: c.reason, why: c.why, tokensBefore: last.tokensBefore, compactor: c };
+}
+
 export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 	const { cycle, settings } = deps;
 	let lastDone: DonePayload | undefined;
@@ -111,7 +118,7 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 			`safe point: ${config.safePoint}`,
 			`automatic compaction: ${config.enabled ? "on" : "off"}`,
 			`critical sections: ${sections.length === 0 ? "none" : sections.map((s) => (s.reason ? `${s.source} (${s.reason})` : s.source)).join(", ")}`,
-			describeLast(lastDone),
+			describeLast(fromBranch(ctx) ?? lastDone),
 			describeSession(ctx, config, usage?.contextWindow ?? ctx.model?.contextWindow ?? 0),
 		];
 		const warnings = settings.warnings();
@@ -126,15 +133,23 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 		}
 		cycle.request(ctx);
 		const phase = cycle.state().phase;
-		deps.say(ctx, phase === "preflight" ? "preflight started: the agent hands off its state, then the context is compacted" : "compacting");
+		if (phase === "preflight") deps.say(ctx, "preflight started: the agent hands off its state, then the context is compacted");
+		else if (ctx.isIdle()) deps.say(ctx, "compacting");
+		else deps.say(ctx, "compaction queued: it starts when the agent settles");
 	};
 
 	const setEnabled = (ctx: CommandCtx, enabled: boolean) => {
 		const store = settings.store();
 		const result = store.update("project", "enabled", enabled);
 		if (!result.ok) return deps.say(ctx, result.error, "error");
-		settings.current();
-		deps.say(ctx, `automatic compaction ${enabled ? "on" : "off"} (project: ${store.paths.project})`);
+		const effective = settings.current().enabled;
+		if (effective === enabled) return deps.say(ctx, `automatic compaction ${enabled ? "on" : "off"} (project: ${store.paths.project})`);
+		const state = (on: boolean) => (on ? "on" : "off");
+		const model = deps.modelKey(ctx.model);
+		const loaded = store.load();
+		const winner = model === undefined ? undefined : (["project", "global"] as const).find((scope) => loaded[scope].models?.[model]?.enabled !== undefined);
+		const where = winner === undefined ? "another setting wins" : `the ${winner} model override for ${model} (models[${JSON.stringify(model)}].enabled in ${store.paths[winner]}) wins`;
+		deps.say(ctx, `wrote enabled ${state(enabled)} to ${store.paths.project}, but automatic compaction is still ${state(effective)}: ${where}. Change it with /compactor settings (model scope).`, "warning");
 	};
 
 	const plan = (ctx: CommandCtx) => {
@@ -142,7 +157,9 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 		const sections = cycle.sections.active().length;
 		const lines = [
 			c.enabled ? "next automatic compaction:" : "automatic compaction is off; only /compactor now compacts. A compaction would:",
-			`- starts when the context reaches ${c.softThreshold}%; forced at ${c.hardThreshold}% or after ${c.maxDeferTokens} tokens of growth`,
+			c.enabled
+				? `- starts when the context reaches ${c.softThreshold}%; forced at ${c.hardThreshold}% or after ${c.maxDeferTokens} tokens of growth`
+				: `- starts only when you run /compactor now (thresholds apply once automatic compaction is on)`,
 			`- safe point: ${c.safePoint} (${SAFE_POINT_TEXT[c.safePoint]})${sections > 0 ? `; ${count(sections, "critical section")} active` : ""}`,
 			c.preflight.enabled
 				? `- preflight: on (up to ${count(c.preflight.maxTurns, "turn")}, ${c.preflight.budgetTokens} tokens; ${c.preflight.template === null ? "built-in" : "custom"} template)`
@@ -164,7 +181,10 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 			return;
 		}
 		pi.appendEntry(PIN_TYPE, { text });
-		deps.say(ctx, `Pinned: ${text}`);
+		const size = Math.ceil(text.length / 4); // chars/4, like the strategy's budget
+		const budget = settings.current().pins.maxTokens;
+		if (size > budget) deps.say(ctx, `Pinned (~${size} tokens), but pins.maxTokens is ${budget}: the pin will be truncated to fit the budget in the compaction summary.`, "warning");
+		else deps.say(ctx, `Pinned: ${text}`);
 	};
 
 	const run = async (args: string, ctx: CommandCtx) => {
@@ -189,8 +209,6 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 				return noArgs(() => plan(ctx));
 			case "pin":
 				return pin(ctx, rest);
-			case "unpin":
-				return deps.say(ctx, "Pi has no API to remove session entries, so pins cannot be removed: they are cleared by starting a new session.", "warning");
 			case "settings":
 				if (!ctx.hasUI) return deps.say(ctx, "/compactor settings needs the interactive TUI; run it in an interactive Pi session.", "warning");
 				return runSettingsEditor(ctx, { store: settings.store, current: settings.current, model: deps.modelKey(ctx.model), say: (t, l) => deps.say(ctx, t, l) });

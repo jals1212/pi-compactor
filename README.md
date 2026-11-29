@@ -124,11 +124,11 @@ Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advis
 
 | Command | Effect |
 | --- | --- |
-| `/compactor` or `/compactor status` | Phase, usage, thresholds, critical sections, last compaction metrics, session compactions and carry-over, settings warnings |
+| `/compactor` or `/compactor status` | Phase, usage, thresholds, critical sections, last compaction metrics (read from the session, so they survive `/reload`), session compactions and carry-over, settings warnings |
 | `/compactor now` | Start a cycle now (preflight, then compact) |
-| `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`) |
+| `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`); warns when a model override keeps the effective setting unchanged |
 | `/compactor plan` | Describe what the next compaction would do, without doing it |
-| `/compactor pin <text>` | Pin text that survives every compaction in this session; `pin` alone lists pins |
+| `/compactor pin <text>` | Pin text that survives every compaction in this session; `pin` alone lists pins. Warns when the pin is larger than `pins.maxTokens`. Pins cannot be removed: Pi has no API to delete session entries |
 | `/compactor settings` | Interactive editor for every setting |
 
 Pins are session entries and Pi cannot remove them; a new session starts without pins.

@@ -50,8 +50,21 @@ export function carryOver(history: SessionHistory, thresholdTokens: number): num
 	// No compaction means no baseline, so this also covers a session that never compacted.
 	if (floor === undefined || baseline === undefined) return undefined;
 	const room = thresholdTokens - floor;
-	if (room <= 0) return undefined;
+	// No room at all (the floor is at or above the threshold): whatever the compaction kept is all of it.
+	if (room <= 0) return 100;
 	return Math.max(0, ((baseline - floor) / room) * 100);
+}
+
+/** The latest compaction entry's recorded details (`details.compactor`), or undefined when none carries them. */
+export function lastCompaction(branch: readonly unknown[]): { tokensBefore?: number; compactor: Record<string, unknown> } | undefined {
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const e = branch[i] as { type?: string; tokensBefore?: unknown; details?: { compactor?: unknown } } | undefined;
+		if (e?.type !== "compaction") continue;
+		const compactor = e.details?.compactor;
+		if (typeof compactor !== "object" || compactor === null || Array.isArray(compactor)) continue;
+		return { ...(typeof e.tokensBefore === "number" ? { tokensBefore: e.tokensBefore } : {}), compactor: compactor as Record<string, unknown> };
+	}
+	return undefined;
 }
 
 export interface SessionMeasure {

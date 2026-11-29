@@ -11,6 +11,12 @@
 - Fixed: `/compactor off` stops an armed automatic cycle; `/compactor now` applies the configured strategy in every mode.
 - Fixed: `/compactor now` with unknown usage no longer uses 0 as its baseline (footer showed `preflight 0%`).
 - Fixed: after a failed compaction Pi's threshold compaction is allowed; `tokensBefore` comes from Pi's result.
+- Fixed: `/compactor on|off` says which model override wins when it cannot change the effective setting.
+- Fixed: `/compactor status` derives the last compaction from the session branch, so it survives `/reload`.
+- Fixed: carry-over reports 100% and advises starting fresh when the first turn's context is already above the soft threshold.
+- Fixed: `plan` and `now` no longer contradict themselves when automatic compaction is off or the agent is busy.
+- Added: `/compactor pin` warns when a pin exceeds `pins.maxTokens`.
+- Removed: the `/compactor unpin` subcommand, which could only refuse.
 
 ## 0.1.5
 
