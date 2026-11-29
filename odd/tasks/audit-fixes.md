@@ -40,7 +40,7 @@ Each fix gets a regression test through the public interface (wire/commands/even
 | --- | --- | --- | --- |
 | T1 | S1 | worker (wave 1); verified PASS | bdfae03 |
 | T2 | S2a-S2h | worker (wave 1), S2e finished inline | bd5bcf3 |
-| T3 | S4a-S4f | worker (wave 2) + parent symlink/percent fixes | d6f143c |
+| T3 | S4a-S4f | worker (wave 2) + parent symlink/percent fixes; verifier FAIL (.pi dir symlink) fixed; native review review-7d34772a4403fbb1 approved | d6f143c, e6829e7 |
 | T4 | S5a-S5c | worker (wave 2) | e8970ed |
 | T5 | S6a-S6e + S5a pin warning | worker (wave 2) | e288f7a |
 | T6 | S3 | worker (wave 3, alone: touches all tests) | |
