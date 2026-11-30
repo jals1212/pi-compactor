@@ -29,9 +29,12 @@ const session = () => ({ contextEntries: branch.map((e) => ({ sourceEntry: e, me
 
 async function setup(options: Parameters<typeof fakePi>[0] = {}) {
 	const f = fakePi(options);
+	// What Pi hands session_before_compact for our ctx.compact: the session of `branch`, cut before u3.
+	f.compaction.preparation = compactEvent().preparation;
+	f.compaction.branchEntries = branch;
 	const api = registerCompactor(f.pi, {
 		agentDir: f.agentDir,
-		stderr: (t) => void f.stderr.push(t),
+		stderr: (t: string) => void f.stderr.push(t),
 		convertToLlm: (messages: unknown[]) => messages,
 		serializeConversation: (messages: unknown[]) => messages.map((m) => `[${(m as any).role}] ${(m as any).text}`).join("\n"),
 		estimateTokens: () => 500,
@@ -57,7 +60,7 @@ test("below the threshold every boundary is a no-op", async () => {
 });
 
 test("full cycle at settle: preflight, handoff, then the compaction is a settle draft with no resume", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	f.setPercent(75);
 	// settle policy: a turn end with tool work only waits
 	assert.deepEqual(await f.fire("turn_end", turnEnd(2)), [undefined]);
@@ -82,12 +85,12 @@ test("full cycle at settle: preflight, handoff, then the compaction is a settle 
 	assert.equal(api.cycle.state().phase, "idle");
 	await f.fire("agent_settled", { aborted: false });
 	assert.equal(f.compacts.length, 0, "Pi's fire-and-forget compaction is never used for the cycle");
-	assert.deepEqual(f.sent, []);
+	assert.deepEqual(f.sent as unknown[], []);
 	assert.equal(f.emitted.filter(([c]) => c === "compactor:done").length, 1);
 });
 
 test("a settle compaction keeps the drafts already at the boundary first", async () => {
-	const { f } = await setup();
+	const { f } = await setup({ mode: "print" });
 	await toCompacting(f);
 	const draft = { type: "custom", customType: "other-ext", data: 1 };
 	const [r] = (await f.fire("agent_before_settle", { ...settle("completed", session()), entries: [draft] })) as any[];
@@ -96,7 +99,7 @@ test("a settle compaction keeps the drafts already at the boundary first", async
 });
 
 test("handoff-only at settle keeps nothing (firstKeptEntryId null) and never calls the LLM", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	api.settings.store().update("global", "strategy", "handoff-only");
 	await toCompacting(f, "Goal: ship T8");
 	const [r] = (await f.fire("agent_before_settle", settle("completed", session()))) as any[];
@@ -109,7 +112,7 @@ test("handoff-only at settle keeps nothing (firstKeptEntryId null) and never cal
 });
 
 test("hybrid at settle summarizes the part before the cut and records the usage", async () => {
-	const { f } = await setup();
+	const { f } = await setup({ mode: "print" });
 	await toCompacting(f, "Goal: ship T8");
 	const [r] = (await f.fire("agent_before_settle", settle("completed", session()))) as any[];
 	const c = r.entries[0];
@@ -121,7 +124,7 @@ test("hybrid at settle summarizes the part before the cut and records the usage"
 });
 
 test("tokensBefore falls back to the preparation estimate when Pi cannot measure the context", async () => {
-	const { f } = await setup();
+	const { f } = await setup({ mode: "print" });
 	await toCompacting(f);
 	f.setPercent(null);
 	const [r] = (await f.fire("agent_before_settle", settle("completed", session()))) as any[];
@@ -133,7 +136,7 @@ test("tokensBefore falls back to the preparation estimate when Pi cannot measure
 });
 
 test("a session too small to cut fails the cycle with a notice and cools down", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	await toCompacting(f);
 	assert.deepEqual(await f.fire("agent_before_settle", settle("completed", { contextEntries: [] })), [undefined]);
 	assert.deepEqual(f.notes.at(-1), ["compaction failed: Nothing to compact (session too small)", "error"]);
@@ -142,7 +145,7 @@ test("a session too small to cut fails the cycle with a notice and cools down", 
 });
 
 test("a failing summary at settle fails the cycle instead of writing a compaction", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	await toCompacting(f);
 	f.setReply(new Error("boom"));
 	assert.deepEqual(await f.fire("agent_before_settle", settle("completed", session())), [undefined]);
@@ -151,7 +154,7 @@ test("a failing summary at settle fails the cycle instead of writing a compactio
 });
 
 test("an abort while the settle compaction is built writes nothing and drops the cycle", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	await toCompacting(f);
 	const abort = new AbortController();
 	(f.ctx as any).signal = abort.signal;
@@ -165,7 +168,7 @@ test("an abort while the settle compaction is built writes nothing and drops the
 });
 
 test("preflight started between turns resumes the work after compaction", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	api.settings.store().update("global", "safePoint", "turn");
 	f.setPercent(75);
 	const [r] = (await f.fire("turn_end", turnEnd(0))) as any[];
@@ -176,7 +179,7 @@ test("preflight started between turns resumes the work after compaction", async 
 	assert.equal(c.entries[1].customType, "compactor-resume");
 	assert.equal(c.entries[1].display, false);
 	assert.equal(c.continue, true, "the run continues inside the same prompt");
-	assert.deepEqual(f.sent, []);
+	assert.deepEqual(f.sent as unknown[], []);
 	assert.equal(f.compacts.length, 0);
 });
 
@@ -195,12 +198,15 @@ for (const mode of ["tui", "rpc"] as const) {
 		assert.equal(f.compacts.length, 1);
 		assert.equal(f.compacts[0].options.customInstructions, "Goal: ship T10");
 		assert.equal(f.emitted.filter(([c]) => c === "compactor:done").length, 0, "done only when Pi finishes");
-		f.compacts[0].options.onComplete!({ details: { compactor: { strategy: "hybrid" } } });
+		await f.settled();
 		const done = f.emitted.filter(([c]) => c === "compactor:done");
 		assert.equal(done.length, 1);
-		assert.equal((done[0][1] as any).tokensBefore, 75_000);
-		assert.deepEqual((done[0][1] as any).compactor, { strategy: "hybrid" });
-		assert.deepEqual(f.sent, [], "the agent had finished: nothing to resume");
+		assert.equal((done[0][1] as any).tokensBefore, 80_000, "the CompactionResult's, as Pi measured it");
+		const entry = f.entries.at(-1) as any;
+		assert.equal(entry.fromExtension, true, "Pi appended our compaction");
+		assert.equal(entry.details.compactor.strategy, "hybrid");
+		assert.deepEqual((done[0][1] as any).compactor, entry.details.compactor);
+		assert.deepEqual(f.sent as unknown[], [], "the agent had finished: nothing to resume");
 		assert.equal(api.cycle.state().phase, "idle");
 		await f.fire("agent_settled", { aborted: false });
 		assert.equal(f.compacts.length, 1, "never compacts twice");
@@ -217,8 +223,8 @@ test("tui: a preflight started at a turn end resumes through a followUp message 
 	assert.deepEqual(await f.fire("agent_before_settle", settle("completed", session())), [undefined]);
 	await f.fire("agent_settled", { aborted: false });
 	assert.equal(f.compacts.length, 1);
-	assert.deepEqual(f.sent, [], "resume waits for the compaction");
-	f.compacts[0].options.onComplete!(undefined);
+	assert.deepEqual(f.sent as unknown[], [], "resume waits for the compaction");
+	await f.settled();
 	assert.equal(f.sent.length, 1);
 	assert.equal(f.sent[0][0].customType, "compactor-resume");
 	assert.equal(f.sent[0][0].display, false);
@@ -235,8 +241,8 @@ test("tui: a preflight that runs out of turns compacts at the turn end through c
 	assert.equal(f.compacts.length, 0);
 	assert.deepEqual(await f.fire("turn_end", turnEnd(1, "completed", session())), [undefined], "no boundary drafts");
 	assert.equal(f.compacts.length, 1);
-	assert.deepEqual(f.sent, []);
-	f.compacts[0].options.onComplete!(undefined);
+	assert.deepEqual(f.sent as unknown[], []);
+	await f.settled();
 	assert.equal(f.sent.length, 1);
 	assert.equal(f.sent[0][0].customType, "compactor-resume");
 	assert.deepEqual(f.sent[0][1], { triggerTurn: true, deliverAs: "followUp" });
@@ -252,7 +258,7 @@ for (const mode of ["print", "json"] as const) {
 		assert.equal(api.cycle.state().phase, "idle");
 		await f.fire("agent_settled", { aborted: false });
 		assert.equal(f.compacts.length, 0);
-		assert.deepEqual(f.sent, []);
+		assert.deepEqual(f.sent as unknown[], []);
 		assert.equal(f.emitted.filter(([c]) => c === "compactor:done").length, 1);
 	});
 }
@@ -289,7 +295,7 @@ test("a critical section from the agent or another extension defers, then the ha
 });
 
 test("preflight that runs out of turns compacts now, with resume", async () => {
-	const { f } = await setup();
+	const { f } = await setup({ mode: "print" });
 	f.setPercent(75);
 	await f.fire("agent_before_settle", settle());
 	assert.deepEqual(await f.fire("turn_end", turnEnd(1, "completed", session())), [undefined]);
@@ -301,7 +307,7 @@ test("preflight that runs out of turns compacts now, with resume", async () => {
 });
 
 test("a failed compaction notifies and cools down instead of looping", async () => {
-	const { f, api } = await setup();
+	const { f, api } = await setup({ mode: "print" });
 	await toCompacting(f);
 	await f.fire("agent_before_settle", settle());
 	assert.equal(api.cycle.state().phase, "cooldown");
@@ -314,9 +320,10 @@ test("/compactor now while idle still uses Pi's compaction; its failure cools do
 	const { f, api } = await setup();
 	f.setPercent(75);
 	api.settings.store().update("global", "preflight.enabled", false);
+	f.refuseCompaction(new Error("Nothing to compact"));
 	api.cycle.request(f.ctx as never);
 	assert.equal(f.compacts.length, 1);
-	f.compacts[0].options.onError!(new Error("Nothing to compact"));
+	await f.settled();
 	assert.equal(api.cycle.state().phase, "cooldown");
 	assert.deepEqual(f.notes.at(-1), ["compaction failed: Nothing to compact", "error"]);
 });
@@ -544,7 +551,7 @@ test("an unknown summaryModel warns and uses the session model", async () => {
 });
 
 test("the done event carries the compactor details of the compaction", async () => {
-	const { f } = await setup();
+	const { f } = await setup({ mode: "print" });
 	await toCompacting(f, "Goal: ship T3");
 	const [result] = (await f.fire("agent_before_settle", settle("completed", session()))) as any[];
 	const done = f.emitted.filter(([c]) => c === "compactor:done");
@@ -620,10 +627,11 @@ test("pruning disabled or below the threshold returns no edits", async () => {
 test("Pi route: a compaction already running is never requested again", async () => {
 	const { f } = await setup({ mode: "tui" } as never);
 	await toCompacting(f);
+	f.refuseCompaction(new Error("boom"));
 	await f.fire("agent_settled", { aborted: false });
 	await f.fire("agent_settled", { aborted: false });
 	assert.equal(f.compacts.length, 1, "the second settle waits for the running compaction");
-	f.compacts[0].options.onError!(new Error("boom"));
+	await f.settled();
 	assert.equal(f.compacts.length, 1);
 });
 
@@ -642,4 +650,5 @@ test("Pi route: a compaction Pi refuses synchronously fails the cycle and unlock
 	api.settings.store().update("global", "preflight.enabled", false);
 	api.cycle.request(f.ctx as never);
 	assert.equal(f.compacts.length, 1, "the guard was released");
+	await f.settled();
 });

@@ -1,7 +1,23 @@
 // Fake Pi extension API: records handlers, tools, commands, messages, events and UI calls; tests fire events through it.
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { after } from "node:test";
+
+const temps: string[] = [];
+
+// Registered when the file loads (not on first use, which may be inside a test and would end with that test):
+// the hook belongs to the importing test file, whose directories are all gone when it ends.
+after(() => {
+	for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+/** A fresh temp dir, removed when the test file ends. */
+export function tempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	temps.push(dir);
+	return dir;
+}
 
 export interface CompactCall {
 	options: { customInstructions?: string; onComplete?: (r: unknown) => void; onError?: (e: Error) => void };
@@ -41,6 +57,7 @@ export interface FakeCtx {
 	sessionManager: { getBranch(): unknown[] };
 	getContextUsage(): { tokens: number | null; contextWindow: number; percent: number | null } | undefined;
 	compact(options?: CompactCall["options"]): void;
+	mode: "tui" | "rpc" | "json" | "print";
 	isIdle(): boolean;
 	modelRegistry: { find(provider: string, id: string): unknown; complete(model: unknown, context: Completion["context"], options: Completion["options"]): Promise<FakeResponse> };
 	[key: string]: unknown;
@@ -93,6 +110,15 @@ export interface FakePi {
 	/** Session entries `ctx.sessionManager.getBranch()` returns; `pi.appendEntry` adds custom entries here. */
 	entries: unknown[];
 	appended: [string, unknown][];
+	/**
+	 * What Pi hands `session_before_compact` for `ctx.compact`: `preparation` (default: cut at `k1`, `tokensBefore` the current usage)
+	 * and `branchEntries` (default: `entries`).
+	 */
+	compaction: { preparation?: Record<string, unknown>; branchEntries?: unknown[] };
+	/** Resolves when every `ctx.compact` sequence started so far has ended (onComplete or onError called). */
+	settled(): Promise<void>;
+	/** Make Pi refuse the next compactions before any extension runs (Pi's "Nothing to compact", "Already compacted"). */
+	refuseCompaction(error: Error | undefined): void;
 	/** Run `/compactor <args>` through its registered handler. */
 	command(args?: string): Promise<void>;
 	/** Set the context usage percent the next events will report (window 100k tokens). */
@@ -114,7 +140,7 @@ export const bigSession = () => ({
 });
 
 export function fakePi(options: { hasUI?: boolean; model?: FakeCtx["model"]; mode?: "tui" | "rpc" | "json" | "print"; trusted?: boolean } = {}): FakePi {
-	const root = mkdtempSync(join(tmpdir(), "compactor-wire-"));
+	const root = tempDir("compactor-wire-");
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
 	mkdirSync(cwd, { recursive: true });
@@ -141,10 +167,16 @@ export function fakePi(options: { hasUI?: boolean; model?: FakeCtx["model"]; mod
 	};
 	let next: FakeResponse | Error | ((call: Completion) => FakeResponse) = reply("SUMMARY");
 	let percent: number | null = 10;
+	/** A run is in progress (from the first turn event until `agent_settled`); Pi's `compact()` aborts it first. */
+	let running = false;
+	let refusal: Error | undefined;
+	const sequences = new Set<Promise<void>>();
+	const piCompaction: FakePi["compaction"] = {};
 	const ctx: FakeCtx = {
 		cwd,
 		hasUI: options.hasUI ?? true,
-		...(options.mode === undefined ? {} : { mode: options.mode }),
+		// Real Pi always sets the mode; interactive is the default, print/json are asked for explicitly.
+		mode: options.mode ?? "tui",
 		...(options.trusted === undefined ? {} : { isProjectTrusted: () => options.trusted }),
 		model: "model" in options ? options.model : { provider: "anthropic", id: "opus", contextWindow: WINDOW },
 		ui: {
@@ -156,8 +188,13 @@ export function fakePi(options: { hasUI?: boolean; model?: FakeCtx["model"]; mod
 		},
 		sessionManager: { getBranch: () => entries },
 		getContextUsage: () => ({ tokens: percent === null ? null : (percent / 100) * WINDOW, contextWindow: WINDOW, percent }),
-		compact: (o = {}) => void compacts.push({ options: o }),
-		isIdle: () => true,
+		compact: (o = {}) => {
+			compacts.push({ options: o });
+			const run = new Promise<void>((resolve) => setImmediate(resolve)).then(() => compaction(o));
+			const tracked = run.finally(() => void sequences.delete(tracked));
+			sequences.add(tracked);
+		},
+		isIdle: () => !running,
 		modelRegistry: {
 			find: (provider, id) => registry.get(`${provider}/${id}`),
 			async complete(model, context, opts) {
@@ -174,6 +211,62 @@ export function fakePi(options: { hasUI?: boolean; model?: FakeCtx["model"]; mod
 			try {
 				l(data);
 			} catch {}
+		}
+	};
+	const dispatch = async (event: string, payload: Record<string, unknown>) => {
+		const results = [];
+		for (const h of handlers.get(event) ?? []) results.push(await h({ type: event, ...payload }, ctx));
+		return results;
+	};
+	const fire = async (event: string, payload: Record<string, unknown> = {}) => {
+		if (event === "agent_settled") running = false;
+		else if (event === "turn_end") running = true;
+		return dispatch(event, payload);
+	};
+	/**
+	 * Pi 1.6.1 `AgentSession.compact()`: abort a running agent (its `agent_settled` has `aborted: true`), `session_before_compact`
+	 * (reason manual; an extension may cancel or supply the compaction), append the compaction entry, `session_compact`, then
+	 * `onComplete(result)`; any failure, including an exception thrown by `onComplete`, goes to `onError`.
+	 */
+	const compaction = async (options: CompactCall["options"]) => {
+		try {
+			if (running) {
+				running = false;
+				await dispatch("agent_settled", { aborted: true });
+			}
+			if (refusal) throw refusal;
+			const usage = ctx.getContextUsage();
+			const preparation = piCompaction.preparation ?? {
+				firstKeptEntryId: "k1",
+				messagesToSummarize: [],
+				turnPrefixMessages: [],
+				tokensBefore: usage?.tokens ?? 0,
+				previousSummary: undefined,
+				fileOps: { read: new Set(), written: new Set(), edited: new Set() },
+			};
+			const results = (await dispatch("session_before_compact", {
+				preparation,
+				branchEntries: piCompaction.branchEntries ?? entries,
+				customInstructions: options.customInstructions,
+				reason: "manual",
+				willRetry: false,
+				signal: new AbortController().signal,
+			})) as ({ cancel?: boolean; compaction?: Record<string, any> } | undefined)[];
+			if (results.some((r) => r?.cancel)) throw new Error("Compaction cancelled");
+			const fromExtension = results.some((r) => r?.compaction);
+			const provided = results.findLast((r) => r?.compaction)?.compaction;
+			const summary: string = provided?.summary ?? "Pi default summary";
+			const firstKeptEntryId = provided?.firstKeptEntryId ?? (preparation.firstKeptEntryId as string);
+			const tokensBefore = provided?.tokensBefore ?? (preparation.tokensBefore as number);
+			const result: Record<string, unknown> = { summary, firstKeptEntryId, tokensBefore };
+			if (provided?.details !== undefined) result.details = provided.details;
+			if (provided?.usage !== undefined) result.usage = provided.usage;
+			const entry = { type: "compaction", id: `compaction-${entries.filter((e) => (e as { type?: string }).type === "compaction").length + 1}`, ...result, fromExtension };
+			entries.push(entry);
+			await dispatch("session_compact", { compactionEntry: entry, fromExtension, reason: "manual", willRetry: false });
+			options.onComplete?.(result);
+		} catch (error) {
+			options.onError?.(error instanceof Error ? error : new Error(String(error)));
 		}
 	};
 	const pi = {
@@ -220,11 +313,12 @@ export function fakePi(options: { hasUI?: boolean; model?: FakeCtx["model"]; mod
 			await commands.get("compactor").handler(args, ctx);
 		},
 		setPercent: (p) => void (percent = p),
-		async fire(event, payload = {}) {
-			const results = [];
-			for (const h of handlers.get(event) ?? []) results.push(await h({ type: event, ...payload }, ctx));
-			return results;
+		fire,
+		compaction: piCompaction,
+		async settled() {
+			while (sequences.size > 0) await Promise.all([...sequences]);
 		},
+		refuseCompaction: (error) => void (refusal = error),
 		async tool(name, params) {
 			return tools.get(name).execute("call-1", params, undefined, undefined, ctx);
 		},

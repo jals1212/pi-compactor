@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createStore } from "../src/store.ts";
+import { tempDir } from "./helpers.ts";
 
 function dirs() {
-	const root = mkdtempSync(join(tmpdir(), "compactor-store-"));
+	const root = tempDir("compactor-store-");
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
 	mkdirSync(cwd, { recursive: true });

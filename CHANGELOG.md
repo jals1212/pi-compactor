@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Compaction count and fresh-start advice in the footer, plus the fixes of a full audit: project trust, the compaction cycle, config writes, pins, pruning, commands, and a type-checked release.
+
+Breaking: `/compactor unpin` is removed (it could only refuse); count and token settings reject fractions; a project file is ignored in a project Pi does not trust.
 
 - Footer counts the session's compactions (`🗜️ 3× · 88k to compact`) and advises `start fresh` when the last compaction carries over at least `freshStartCarryover` (default 25%) of a fresh session's room. Derived from the session entries; nothing new is stored.
 - `/compactor status` reports the session's compactions and carry-over.
@@ -24,6 +28,10 @@
 - Fixed: config writes use a random exclusive temp file, fsync, keep symlinks and file mode (0600 for new files), and never follow a project symlink outside the project.
 - Fixed: config warnings quote unknown keys and model names; a UTF-8 BOM is accepted; a non-object `models` is rejected instead of mangled.
 - Fixed: model ids with spaces are valid; resetting an unset setting writes nothing; a whitespace-only `preflight.template` means the built-in one.
+- Added: type check (`tsc --noEmit` against the pinned Pi 1.6.1) run by `npm test` and by a separate `check` job of the release workflow (`npm ci --ignore-scripts`, no OIDC token), which the staging job waits on; a smoke test loads `extensions/compactor.ts`.
+- Changed: the test double follows Pi's compaction sequence and defaults to the `tui` mode; test temp dirs are removed after each test file.
+- Removed: the unused `@earendil-works/pi-tui` peer dependency.
+- Fixed (docs): the global config path is `<Pi agent dir>/extensions/pi-compactor/config.json` (default `~/.pi/agent`).
 - Changed: count and token settings must be whole decimal numbers (`2.5`, `0x20`, `0b11` are rejected); percent settings still accept fractions.
 
 ## 0.1.5

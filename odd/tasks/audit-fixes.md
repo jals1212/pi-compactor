@@ -43,7 +43,7 @@ Each fix gets a regression test through the public interface (wire/commands/even
 | T3 | S4a-S4f | worker (wave 2) + parent symlink/percent fixes; verifier FAIL (.pi dir symlink) fixed; native review review-7d34772a4403fbb1 approved | d6f143c, e6829e7 |
 | T4 | S5a-S5c | worker (wave 2) | e8970ed |
 | T5 | S6a-S6e + S5a pin warning | worker (wave 2) | e288f7a |
-| T6 | S3 | worker (wave 3, alone: touches all tests) | |
+| T6 | S3 | worker (wave 3); parent: @types/node pin, --ignore-scripts, config-audit temp cleanup; verifier PASS; native review review-c27d73792277d805 approved; advisories R1-001, R3-001 fixed (verifier PASS, review review-e6d7623bc20e3531 approved) | 989ce9f, 952df82 |
 
 Slice boundary: the branch passed ~400 authored lines at bdfae03 (565) and reached 1045 at bd5bcf3; the delivery shape (one PR or chained PRs, e.g. feature 44d79a2..b61ac3b, then T1, T2, waves 2-3) is the user's decision at publish time.
 
@@ -52,3 +52,4 @@ Slice boundary: the branch passed ~400 authored lines at bdfae03 (565) and reach
 - L1 (user, verbatim): "ahora quiero auditoría total de este repo"
 - L2 (user choice after the consolidated report): "Arreglar las 3 fases" — "Todo, en commits por fase sobre feat/compactor, con su documento ODD de seguimiento".
 - L3: audit findings by three read-only judges, all reproduced; summary in Engram observation 6408 (topic pi-compactor/audit-2026-11).
+- L4 (user, after the close report): "seguimos" → chose "Arreglar las advertencias R1-001 y R3-001" (native review review-c27d73792277d805 advisories); delivery shape when publishing: "PR encadenados".

@@ -1,6 +1,6 @@
 {
   "name": "pi-compactor",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "description": "Phased context compaction for Pi: preflight handoff before compacting, safe points, pins, pruning, and per-model thresholds, all configurable from a TUI.",
   "license": "MIT",
   "author": "jals1212",
@@ -36,22 +36,24 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test \"tests/*.test.ts\""
+    "check": "tsc --noEmit",
+    "test": "npm run check && node --test \"tests/*.test.ts\""
   },
   "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*"
+    "@earendil-works/pi-coding-agent": "*"
   },
   "peerDependenciesMeta": {
     "@earendil-works/pi-coding-agent": {
-      "optional": true
-    },
-    "@earendil-works/pi-tui": {
       "optional": true
     }
   },
   "publishConfig": {
     "access": "public",
     "provenance": true
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.1",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
   }
 }

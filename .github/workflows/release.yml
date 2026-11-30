@@ -21,11 +21,29 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
-  publish:
+  # Installs and runs third-party dev dependencies (TypeScript, Pi) with no OIDC token and no publish rights.
+  check:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+      # Dependency install scripts never run; the checks do not need them.
+      - run: npm ci --ignore-scripts
+      # The type check (tsc --noEmit against the pinned Pi) runs first, then node --test.
+      - name: Type check and tests
+        run: npm test
+
+  # Stages the release only after `check` passed. It installs nothing: `npm stage publish` packs the checked-out files.
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       version: ${{ steps.which.outputs.version }}
     steps:
@@ -43,7 +61,6 @@ jobs:
           [ "$version" = "$declared" ] || { echo "::error::Tag $GITHUB_REF_NAME, package.json $declared"; exit 1; }
           grep -q "^## $version$" CHANGELOG.md || { echo "::error::CHANGELOG.md has no ## $version section"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - run: npm test
       - name: Stage the release (approve it on npm with 2FA)
         env:
           VERSION: ${{ steps.which.outputs.version }}
