@@ -76,6 +76,16 @@ function textOf(message: Msg | undefined): string {
 		.join("\n");
 }
 
+/** Marker appended to a pin that was cut to fit `pins.maxTokens`. */
+export const PIN_ELISION = " […truncated by the compactor: pin exceeds pins.maxTokens]";
+
+/** Cuts a pin that exceeds `budget` tokens to fit it, ending with the elision marker (the marker counts toward the budget). */
+function truncatePin(pin: string, budget: number): string {
+	if (tokens(pin) <= budget) return pin;
+	const room = Math.max(0, Math.floor(budget) * 4 - PIN_ELISION.length);
+	return `${pin.slice(0, room).trimEnd()}${PIN_ELISION}`;
+}
+
 /** Verbatim user text worth keeping: the original request, later user messages that are being discarded, manual pins. */
 export function collectPins(branchEntries: unknown[], firstKeptEntryId: string | null, config: CompactorConfig["pins"], manualPins: string[]): string[] {
 	const entries = branchEntries as Entry[];
@@ -83,16 +93,23 @@ export function collectPins(branchEntries: unknown[], firstKeptEntryId: string |
 	const users = entries
 		.map((e, i) => ({ e, i }))
 		.filter(({ e }) => e.type === "message" && e.message?.role === "user" && textOf(e.message).trim() !== "");
-	const out: string[] = [];
 	let budget = config.maxTokens;
+	// Manual pins are explicit user intent and are charged first, but together they take at most half of the budget
+	// (an equal share each, truncated) so a huge pin cannot starve the original request or the other pins.
+	const share = Math.floor(budget / 2 / Math.max(1, manualPins.length));
+	const manual: string[] = [];
+	for (const p of manualPins) {
+		const pin = truncatePin(`Pinned: ${p}`, share);
+		manual.push(pin);
+		budget -= tokens(pin);
+	}
+	const out: string[] = [];
 	const first = users[0];
 	if (config.originalRequest && first && (keptFrom < 0 || first.i < keptFrom)) {
-		const pin = `Original request: ${textOf(first.e.message).trim()}`;
+		const pin = truncatePin(`Original request: ${textOf(first.e.message).trim()}`, budget);
 		out.push(pin);
 		budget -= tokens(pin);
 	}
-	const manual = manualPins.map((p) => `Pinned: ${p}`);
-	budget -= manual.reduce((n, p) => n + tokens(p), 0);
 	const corrections: string[] = [];
 	if (config.userCorrections) {
 		const discarded = users.slice(1).filter(({ i }) => keptFrom < 0 || i < keptFrom);

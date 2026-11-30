@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { carryOver } from "../src/history.ts";
 import { registerCompactor } from "../src/wire.ts";
 import { fakePi } from "./helpers.ts";
 
@@ -116,4 +117,67 @@ test("/compactor status without compactions says so", async () => {
 	await f.command("status");
 	const text = f.notes.at(-1)![0];
 	assert.ok(text.includes("session: 0 compactions"), text);
+});
+
+// Audit S6b: "last compaction" survives /reload because it is derived from the branch.
+const compactorEntry = (compactor: Record<string, unknown>, tokensBefore = 65_000) => ({ type: "compaction", summary: "S", tokensBefore, details: { compactor } });
+
+test("S6b: /compactor status derives the last compaction from the latest compaction entry, with no event", async () => {
+	const f = await setup([
+		user,
+		assistant(10_000),
+		compactorEntry({ reason: "manual", strategy: "summary", fallback: "none", handoff: false, pins: 1, tokensBefore: 40_000 }),
+		compactorEntry({ reason: "threshold", why: "preflight-budget", strategy: "handoff-only", fallback: "none", handoff: true, pins: 2, tokensBefore: 65_000 }),
+		user,
+		assistant(15_000),
+	]);
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("last compaction: threshold (preflight-budget) · strategy handoff-only · fallback: none · 65000 tokens before · 2 pins · handoff yes"), text);
+	assert.ok(!text.includes("none yet"), text);
+	assert.ok(text.includes("session: 2 compactions"), text);
+});
+
+test("S6b: the branch entry wins over an older compactor:done event", async () => {
+	const f = await setup([user, assistant(10_000), compactorEntry({ reason: "manual", strategy: "summary", fallback: "none", handoff: false, pins: 0 })]);
+	f.emit("compactor:done", { reason: "threshold", compactor: { strategy: "hybrid", handoff: true } });
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("last compaction: manual · strategy summary"), text);
+});
+
+test("S6b: without compactor details on the branch the event is the fallback, and with neither it is none yet", async () => {
+	const f = await setup([user, assistant(10_000), { type: "compaction", summary: "S", tokensBefore: 1 }]);
+	await f.command("status");
+	assert.ok(f.notes.at(-1)![0].includes("last compaction: none yet"), f.notes.at(-1)![0]);
+	f.emit("compactor:done", { reason: "manual", compactor: { strategy: "hybrid", fallback: "none", handoff: false, pins: 0 }, tokensBefore: 5 });
+	await f.command("status");
+	assert.ok(f.notes.at(-1)![0].includes("last compaction: manual · strategy hybrid"), f.notes.at(-1)![0]);
+});
+
+// Audit S6c: a floor above the soft threshold leaves no room; a measured baseline then carries over everything.
+test("S6c: carryOver is at least 100% when the floor is at or above the threshold and a baseline is measured", () => {
+	assert.equal(carryOver({ compactions: 1, floor: 80_000, baseline: 85_000 }, 70_000), 100);
+	assert.equal(carryOver({ compactions: 1, floor: 70_000, baseline: 70_000 }, 70_000), 100);
+	assert.equal(carryOver({ compactions: 1, floor: 80_000 }, 70_000), undefined, "still unmeasured without a baseline");
+	assert.equal(carryOver({ compactions: 0, floor: 10_000 }, 70_000), undefined);
+	assert.equal(carryOver({ compactions: 1, floor: 10_000, baseline: 25_000 }, 70_000), 25, "room above zero is unchanged");
+});
+
+test("S6c: the footer and /compactor status advise a fresh start when the floor is above the soft threshold", async () => {
+	const f = await setup([user, assistant(80_000), compaction(90_000), user, assistant(85_000)]);
+	assert.match(last(f)!, /^🗜️ 1× · start fresh · /);
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("session: 1 compaction · carry-over 100% of a fresh session's room (start fresh at 25%) · start fresh advised"), text);
+	assert.ok(!text.includes("measured after the next turn"), text);
+});
+
+test("S6c: with the advice turned off a floor above the threshold still reports 100% without advising", async () => {
+	const f = await setup([user, assistant(80_000), compaction(90_000), user, assistant(85_000)], { freshStartCarryover: 0 });
+	assert.equal(last(f), "🗜️ 1× · 60k to compact");
+	await f.command("status");
+	const text = f.notes.at(-1)![0];
+	assert.ok(text.includes("carry-over 100% of a fresh session's room"), text);
+	assert.ok(!text.includes("start fresh advised"), text);
 });

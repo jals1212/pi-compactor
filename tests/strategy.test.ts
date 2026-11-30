@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildCompaction, collectFiles, collectPins, type BuildInput } from "../src/strategy.ts";
+import { buildCompaction, collectFiles, collectPins, PIN_ELISION, type BuildInput } from "../src/strategy.ts";
 
 const user = (id: string, text: string) => ({ type: "message", id, message: { role: "user", content: [{ type: "text", text }] } });
 const asst = (id: string, text: string) => ({ type: "message", id, message: { role: "assistant", content: [{ type: "text", text }] } });
@@ -114,4 +114,44 @@ test("an empty or failing summary throws so Pi keeps its default", async () => {
 		),
 		/rate limited/,
 	);
+});
+
+const tok = (text: string) => Math.ceil(text.length / 4);
+
+test("S5a: an oversized original request is truncated to pins.maxTokens with an elision marker", () => {
+	const huge = "R".repeat(180_000);
+	const pins = collectPins([user("u1", huge), asst("a1", "ok"), user("u2", "later")], null, { originalRequest: true, userCorrections: false, maxTokens: 4000 }, []);
+	assert.equal(pins.length, 1);
+	assert.ok(pins[0].startsWith("Original request: RRRR"));
+	assert.ok(pins[0].endsWith(PIN_ELISION), "ends with the elision marker");
+	assert.ok(tok(pins[0]) <= 4000, `pin is ${tok(pins[0])} tokens`);
+	assert.ok(tok(pins[0]) >= 3900, "uses the budget instead of dropping the request");
+	// A request that fits is untouched, byte for byte.
+	assert.deepEqual(collectPins([user("u1", "R".repeat(15_000))], null, { originalRequest: true, userCorrections: false, maxTokens: 4000 }, []), [`Original request: ${"R".repeat(15_000)}`]);
+});
+
+test("S5a: manual pins are capped too, share the budget, and leave the rest to the request and corrections", () => {
+	const config = { originalRequest: true, userCorrections: true, maxTokens: 1000 };
+	const branch = [user("u1", "first"), user("c1", "correction one"), user("c2", "correction two")];
+	const pins = collectPins(branch, null, config, ["M".repeat(40_000), "short"]);
+	assert.equal(pins[0], "Original request: first");
+	const manual = pins.filter((p) => p.startsWith("Pinned: "));
+	assert.equal(manual.length, 2);
+	assert.ok(manual[0].startsWith("Pinned: MMMM") && manual[0].endsWith(PIN_ELISION));
+	assert.ok(tok(manual[0]) <= 250, "each of the two manual pins gets an equal share of half the budget");
+	assert.equal(manual[1], "Pinned: short", "a short manual pin is kept whole");
+	assert.ok(pins.reduce((n, p) => n + tok(p), 0) <= 1000, "total stays within the budget");
+	assert.ok(manual.reduce((n, p) => n + tok(p), 0) <= 500, "manual pins take at most half of the budget");
+	assert.deepEqual(pins.filter((p) => p.startsWith("User:")), ["User: correction one", "User: correction two"], "small corrections still fit in what is left");
+	// Within budget nothing changes.
+	assert.deepEqual(collectPins(branch, null, config, ["Never push"]), ["Original request: first", "User: correction one", "User: correction two", "Pinned: Never push"]);
+});
+
+test("S5a: the truncated pins end up in the compaction summary and details.pins counts them", async () => {
+	const huge = [user("u1", "R".repeat(180_000)), asst("a1", "ok"), user("u2", "now")];
+	const { compaction } = await buildCompaction(input({ branchEntries: huge, preparation: { ...input().preparation, firstKeptEntryId: "u2" }, manualPins: ["Never push"] }));
+	assert.ok(compaction.summary.includes(PIN_ELISION));
+	assert.ok(compaction.summary.includes("- Pinned: Never push"));
+	assert.ok(compaction.summary.length < 4000 * 4 + 2000, `summary is ${compaction.summary.length} chars`);
+	assert.equal(compaction.details.compactor.pins, 2);
 });

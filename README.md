@@ -19,7 +19,7 @@ pi install npm:pi-compactor
 
 ## How it works
 
-1. **Pruning.** When usage crosses `softThreshold`, large old tool outputs are replaced with a short stub. Superseded file reads go first, then the largest outputs. The last `pruning.keepRecentTurns` turns are never touched. If pruning brings usage back under the threshold, nothing else happens.
+1. **Pruning.** When usage crosses `softThreshold`, large old tool outputs are replaced with a short stub. Superseded file reads go first, then the largest outputs. A read counts as superseded only when a later read of the same path covers it (the whole file, or the same `offset`/`limit`). The last `pruning.keepRecentTurns` turns are never touched, and neither is output the model has not seen yet (tool results after the last assistant message), even with `keepRecentTurns: 0`. If pruning brings usage back under the threshold, nothing else happens.
 2. **Safe point.** Compaction never interrupts important work. `safePoint` decides when it may run:
    - `settle` (default): only when the agent has finished.
    - `turn`: between turns, but not while tool calls from that turn are still pending.
@@ -124,11 +124,11 @@ Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advis
 
 | Command | Effect |
 | --- | --- |
-| `/compactor` or `/compactor status` | Phase, usage, thresholds, critical sections, last compaction metrics, session compactions and carry-over, settings warnings |
+| `/compactor` or `/compactor status` | Phase, usage, thresholds, critical sections, last compaction metrics (read from the session, so they survive `/reload`), session compactions and carry-over, settings warnings |
 | `/compactor now` | Start a cycle now (preflight, then compact) |
-| `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`) |
+| `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`); warns when a model override keeps the effective setting unchanged |
 | `/compactor plan` | Describe what the next compaction would do, without doing it |
-| `/compactor pin <text>` | Pin text that survives every compaction in this session; `pin` alone lists pins |
+| `/compactor pin <text>` | Pin text that survives every compaction in this session; `pin` alone lists pins. Warns when the pin is larger than `pins.maxTokens`. Pins cannot be removed: Pi has no API to delete session entries |
 | `/compactor settings` | Interactive editor for every setting |
 
 Pins are session entries and Pi cannot remove them; a new session starts without pins.
@@ -145,6 +145,10 @@ The editor writes these files, which are storage only:
 - Project: `.pi/compactor.json`
 
 The project file is honored only when Pi trusts the project (`ctx.isProjectTrusted()`). In an untrusted project it is ignored, model overrides included, with the warning `project settings ignored: project not trusted`, and `/compactor on|off` and the editor's project scopes refuse to write it. Pi's own `compaction.keepRecentTokens` is read with the same trust. A Pi without `isProjectTrusted` keeps the previous behavior.
+
+Settings are nested objects: write `{ "preflight": { "maxTurns": 7 } }`, not `{ "preflight.maxTurns": 7 }` (a flat dotted key is ignored with a warning). Percent settings (`softThreshold`, `hardThreshold`, `freshStartCarryover`) accept fractions; counts and token sizes are whole numbers. Model ids may contain spaces; `provider/modelId` is split at the first `/`.
+
+Writes keep a symlinked config and its file mode (new files are created `0600`). A project file that is a symlink pointing outside the project is never written through.
 
 Per-model overrides live under `"models": { "provider/modelId": { ... } }`. Invalid values are ignored with a warning. A `softThreshold` that is not below `hardThreshold` is adjusted to `hardThreshold - 5`.
 
@@ -167,7 +171,7 @@ Per-model overrides live under `"models": { "provider/modelId": { ... } }`. Inva
 | `pruning.keepRecentTurns` | `3` | Recent turns never pruned |
 | `pins.originalRequest` | `true` | Keep the original request verbatim |
 | `pins.userCorrections` | `true` | Keep discarded user messages verbatim (newest first, within budget) |
-| `pins.maxTokens` | `4000` | Budget for pins |
+| `pins.maxTokens` | `4000` | Budget for pins. The original request and manual pins are cut to fit it (manual pins together take at most half) and end with `[…truncated by the compactor: pin exceeds pins.maxTokens]` |
 
 ## Agent tools
 

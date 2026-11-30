@@ -6,7 +6,7 @@ import { registerCompactor } from "../src/wire.ts";
 import { bigSession, fakePi } from "./helpers.ts";
 
 const settle = (outcome = "completed", context?: unknown) => ({ outcome, entries: [], continue: false, context });
-const SUBCOMMANDS = ["status", "now", "off", "on", "plan", "pin", "unpin", "settings"];
+const SUBCOMMANDS = ["status", "now", "off", "on", "plan", "pin", "settings"];
 
 async function setup(options: Parameters<typeof fakePi>[0] = {}) {
 	const f = fakePi(options);
@@ -182,13 +182,6 @@ test("pin appends a session entry and pin alone lists the pins", async () => {
 	await f.command("pin never touch prod");
 	await f.command("pin");
 	assert.ok(last(f)[0].includes("1. keep the v2 API\n2. never touch prod"), last(f)[0]);
-});
-
-test("unpin explains that pins are cleared by a new session", async () => {
-	const { f } = await setup();
-	await f.command("unpin 1");
-	assert.match(last(f)[0], /pins cannot be removed.*new session/i);
-	assert.deepEqual(f.appended, []);
 });
 
 test("unknown subcommands print the usage with every subcommand", async () => {
