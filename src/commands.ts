@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import type { CompactorConfig } from "./config.ts";
 import { manualPins, PIN_TYPE, type Cycle } from "./cycle.ts";
 import { CHANNELS } from "./protocol.ts";
+import { measureSession } from "./history.ts";
 import { runSettingsEditor } from "./settings-ui.ts";
 import type { Settings } from "./wire.ts";
 
@@ -22,7 +23,7 @@ export interface CommandDeps {
 }
 
 const SUBCOMMANDS: { name: string; usage: string; description: string }[] = [
-	{ name: "status", usage: "/compactor status", description: "phase, usage, thresholds, last compaction, warnings (default)" },
+	{ name: "status", usage: "/compactor status", description: "phase, usage, thresholds, last compaction, session compactions, warnings (default)" },
 	{ name: "now", usage: "/compactor now", description: "compact now (preflight handoff first when enabled)" },
 	{ name: "off", usage: "/compactor off", description: "turn automatic compaction off (project file)" },
 	{ name: "on", usage: "/compactor on", description: "turn automatic compaction on (project file)" },
@@ -74,6 +75,20 @@ function describeLast(done: DonePayload | undefined): string {
 	return `last compaction: ${parts.join(" · ")}`;
 }
 
+function describeSession(ctx: CommandCtx, config: CompactorConfig, contextWindow: number): string {
+	const session = measureSession(ctx.sessionManager?.getBranch?.() ?? [], {
+		softThreshold: config.softThreshold,
+		contextWindow,
+		freshStartCarryover: config.freshStartCarryover,
+	});
+	const head = `session: ${count(session.compactions, "compaction")}`;
+	if (session.compactions === 0) return head;
+	if (session.carryOver === undefined) return `${head} · carry-over measured after the next turn`;
+	const limitNote = config.freshStartCarryover > 0 ? ` (start fresh at ${config.freshStartCarryover}%)` : "";
+	const adviceNote = session.freshStart ? " · start fresh advised" : "";
+	return `${head} · carry-over ${session.carryOver}% of a fresh session's room${limitNote}${adviceNote}`;
+}
+
 export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 	const { cycle, settings } = deps;
 	let lastDone: DonePayload | undefined;
@@ -97,6 +112,7 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps) {
 			`automatic compaction: ${config.enabled ? "on" : "off"}`,
 			`critical sections: ${sections.length === 0 ? "none" : sections.map((s) => (s.reason ? `${s.source} (${s.reason})` : s.source)).join(", ")}`,
 			describeLast(lastDone),
+			describeSession(ctx, config, usage?.contextWindow ?? ctx.model?.contextWindow ?? 0),
 		];
 		const warnings = settings.warnings();
 		if (warnings.length > 0) lines.push(`settings warnings:\n${warnings.map((w) => `- ${w}`).join("\n")}`);

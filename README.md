@@ -58,13 +58,73 @@ With a UI, the footer always shows a `🗜️` status (status key `compactor`). 
 | Right after a compaction, until Pi reports usage again | `🗜️ compacted from 208k` (`🗜️ compacted` when the size is unknown) |
 | Usage not known yet (other cases) | `🗜️ measuring` |
 
-It updates at each turn end and settle, on session start and model change, and after every `/compactor` command (including settings and on/off).
+The status updates at each turn end and settle, on session start and model change, and after every `/compactor` command (including settings and on/off).
+
+### Compaction count
+
+Once the session has compacted, the status starts with how many compactions the current branch went through, followed by `·` and the state from the table above. The count is read from the session itself, so it survives `/reload` and restarts, and a fork counts only the compactions of its own branch. With no compactions yet the status has no count, exactly as above.
+
+| Footer | Read it as |
+| --- | --- |
+| `🗜️ 88k to compact` | No compactions yet; 88k tokens left before the next cycle starts |
+| `🗜️ 1× · 88k to compact` | Compacted once; 88k tokens left before the next cycle |
+| `🗜️ 3× · preflight 75%` | Compacted three times; the fourth cycle is running: context is at 75% and the agent is writing its handoff |
+| `🗜️ 3× · compacted from 208k` | The third compaction just finished; it started from 208k tokens |
+| `🗜️ 3× · start fresh · 88k to compact` | Compacted three times, and each compaction now keeps so much that a new session would give you clearly more room (see below) |
+
+### When to start fresh
+
+Compacting is not free. Every compaction leaves something behind that the next ones carry again: the summary, the handoff, pins and the lists of read and modified files. As that grows, each compaction gives you less room to work before the next one. At some point, opening a new session gives you more room than compacting again.
+
+The compactor measures this from the session entries alone; nothing extra is stored:
+
+- **Floor**: the context of the session's first assistant turn (system prompt, tools, first request). This is what any new session costs.
+- **Baseline**: the context of the first assistant turn after the last compaction. This is what the session costs now.
+- **Room**: the token count at `softThreshold` (a percent of the model's window) minus the floor. With a 1M window and `softThreshold: 40` the cycle starts at 400k tokens, so the room is `400k - floor`. This is the space a new session has before its first compaction.
+- **Carry-over**: `(baseline - floor) / room`. The share of that room the last compaction still takes.
+
+The carry-over is rounded to a whole percent, and the advice is decided on that rounded number, so what you read always matches the advice: when it reaches `freshStartCarryover` (default `25`%), the footer adds `start fresh`. The baseline is only known after the first turn that follows a compaction, so the advice never shows right after compacting; it shows from the next turn on.
+
+**Example 1, large window, no advice.** A model with a 1M window and `softThreshold: 40` compacts at 400k. The session started at 60k (floor) and, after its third compaction, the next turn measured 105k (baseline).
+
+```text
+room       = 400k - 60k            = 340k
+carry-over = (105k - 60k) / 340k   = 13%    -> below 25%, no advice
+footer     = 🗜️ 3× · 295k to compact
+```
+
+Each compaction still leaves 87% of what a new session would have, so compacting is the better deal.
+
+**Example 2, smaller window, advice.** Same session on a model with a 200k window and `softThreshold: 70`, which compacts at 140k.
+
+```text
+room       = 140k - 60k            = 80k
+carry-over = (105k - 60k) / 80k    = 56%    -> 25% or more, advice
+footer     = 🗜️ 3× · start fresh · 35k to compact
+```
+
+The same 45k left behind now takes more than half the room, so every compaction buys less than half of what a new session would.
+
+The advice never resets anything; you decide when. The cheapest moment is a task boundary (a merged change, a closed task), once the state that matters lives in commits, task documents or memory, not only in the conversation. A new session starts with no pins and no compactions.
+
+`/compactor status` shows the numbers behind the footer:
+
+```text
+session: 3 compactions · carry-over 13% of a fresh session's room (start fresh at 25%)
+session: 3 compactions · carry-over 56% of a fresh session's room (start fresh at 25%) · start fresh advised
+session: 3 compactions · carry-over measured after the next turn
+session: 0 compactions
+```
+
+The third line appears right after a compaction, until the next turn measures the new baseline.
+
+Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advises earlier, a higher one later, and `0` turns the advice off (the count stays).
 
 ## Commands
 
 | Command | Effect |
 | --- | --- |
-| `/compactor` or `/compactor status` | Phase, usage, thresholds, critical sections, last compaction metrics, settings warnings |
+| `/compactor` or `/compactor status` | Phase, usage, thresholds, critical sections, last compaction metrics, session compactions and carry-over, settings warnings |
 | `/compactor now` | Start a cycle now (preflight, then compact) |
 | `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`) |
 | `/compactor plan` | Describe what the next compaction would do, without doing it |
@@ -95,6 +155,7 @@ Per-model overrides live under `"models": { "provider/modelId": { ... } }`. Inva
 | `safePoint` | `settle` | `settle`, `turn`, `any` |
 | `maxDeferTokens` | `20000` | Most the context may grow while waiting |
 | `summaryModel` | `null` | `provider/modelId` for summaries; `null` uses the session model |
+| `freshStartCarryover` | `25` | Carry-over % that advises a fresh session in the footer; `0` turns the advice off |
 | `preflight.enabled` | `true` | Ask the agent for a handoff first |
 | `preflight.maxTurns` | `3` | Max agent turns for preflight |
 | `preflight.budgetTokens` | `8000` | Max tokens preflight may add |

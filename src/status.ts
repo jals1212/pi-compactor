@@ -16,6 +16,10 @@ export interface StatusView {
 	usage?: { tokens: number; percent: number; contextWindow: number };
 	/** Set right after a compaction until usage is known again: its tokens before, or null when unknown. */
 	compactedFrom?: number | null;
+	/** Compactions in the session branch; shown as `3×` when above zero. */
+	compactions?: number;
+	/** The last compaction carries over enough that a fresh session is advised. */
+	freshStart?: boolean;
 }
 
 /** Tokens as `999`, `620k` or `1.2M`. */
@@ -26,19 +30,24 @@ export function formatTokens(tokens: number): string {
 	return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
 }
 
-/** Text for the footer. */
+/** Text for the footer: `🗜️ [3× · ][start fresh · ]<state>`. */
 export function statusText(view: StatusView): string {
-	if (view.phase !== "idle") return view.percent === undefined ? `${BRAND} ${view.phase}` : `${BRAND} ${view.phase} ${Math.round(view.percent)}%`;
-	if (!view.enabled) return `${BRAND} off`;
+	const prefix = [...(view.compactions ? [`${view.compactions}×`] : []), ...(view.freshStart ? ["start fresh"] : [])];
+	return `${BRAND} ${[...prefix, stateText(view)].join(" · ")}`;
+}
+
+function stateText(view: StatusView): string {
+	if (view.phase !== "idle") return view.percent === undefined ? view.phase : `${view.phase} ${Math.round(view.percent)}%`;
+	if (!view.enabled) return "off";
 	const { usage } = view;
 	if (!usage || usage.contextWindow <= 0) {
-		if (view.compactedFrom === undefined) return `${BRAND} measuring`;
-		return view.compactedFrom === null ? `${BRAND} compacted` : `${BRAND} compacted from ${formatTokens(view.compactedFrom)}`;
+		if (view.compactedFrom === undefined) return "measuring";
+		return view.compactedFrom === null ? "compacted" : `compacted from ${formatTokens(view.compactedFrom)}`;
 	}
 	const distance = Math.max(0, (view.softThreshold / 100) * usage.contextWindow - usage.tokens);
 	// Idle at or past the threshold (pruning, or the cycle has not armed yet): no distance left, show the usage.
-	if (Math.round(distance) === 0) return `${BRAND} due ${Math.round(usage.percent)}%`;
-	return `${BRAND} ${formatTokens(distance)} to compact`;
+	if (Math.round(distance) === 0) return `due ${Math.round(usage.percent)}%`;
+	return `${formatTokens(distance)} to compact`;
 }
 
 export interface Status {
