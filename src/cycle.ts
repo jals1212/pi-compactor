@@ -73,62 +73,94 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 	let lastUsage: Usage | undefined;
 	const changed = () => deps.onChange?.(controller.state().phase, lastUsage?.percent);
 
-	const preflightEntry = (usage: Usage, config: CompactorConfig) => {
+	const preflightEntry = (usage: Usage | undefined, config: CompactorConfig) => {
 		const collected = collectContributions(bus, { reason: controller.state().reason ?? "threshold", strategy: config.strategy });
 		contributions = collected.contributions;
 		for (const w of collected.warnings) deps.notify(w, "warning");
 		return {
 			type: "custom_message" as const,
 			customType: PREFLIGHT_TYPE,
-			content: renderPreflight({ template: config.preflight.template, strategy: config.strategy, reason: controller.state().reason ?? "threshold", percent: usage.percent, steps: contributions }),
+			content: renderPreflight({ template: config.preflight.template, strategy: config.strategy, reason: controller.state().reason ?? "threshold", percent: usage?.percent ?? config.softThreshold, steps: contributions }),
 			display: false,
-			details: { percent: usage.percent, tokens: usage.tokens },
+			// Unknown usage is never reported as a number.
+			details: usage ? { percent: usage.percent, tokens: usage.tokens } : undefined,
 		};
 	};
 
-	/** Pi's compaction is fire-and-forget: one request at a time until it completes or fails. */
-	let inFlight = false;
+	/** Pi's compaction is fire-and-forget: one request at a time until it completes or fails. The token identifies the request. */
+	let inFlight: symbol | undefined;
+
+	/** Our own compaction finished (Pi's result, or Pi's threshold compaction that carried the cycle's handoff). */
+	const finish = (tokensBefore: number | undefined, compactor: unknown, config: CompactorConfig) => {
+		const state = controller.state();
+		inFlight = undefined;
+		controller.compacted();
+		bus.emit(CHANNELS.done, { reason: state.reason, why, handoff: state.handoff !== undefined, tokensBefore, strategy: config.strategy, compactor });
+		if (resume) pi.sendMessage({ customType: RESUME_TYPE, content: RESUME_TEXT, display: false }, { triggerTurn: true, deliverAs: "followUp" });
+		resume = false;
+		contributions = [];
+		why = undefined;
+		changed();
+	};
+
+	/** Drops the whole cycle: phase, handoff, contributions, resume. */
+	const dropCycle = () => {
+		controller.cancel();
+		resume = false;
+		contributions = [];
+		why = undefined;
+	};
+
+	/** A user abort resets the cycle, unless our own compaction is running: Pi's `compact()` aborts the run first. */
+	const abortCycle = () => {
+		if (inFlight) return;
+		dropCycle();
+	};
+
+	/** Automatic cycles stop when the compactor is turned off; a manual cycle (`/compactor now`) and a running compaction go on. */
+	const stopIfDisabled = (config: CompactorConfig) => {
+		const state = controller.state();
+		if (config.enabled || inFlight || state.phase === "idle" || state.phase === "cooldown" || state.reason === "manual") return false;
+		dropCycle();
+		return true;
+	};
+
 	const compactNow = (ctx: Ctx) => {
 		if (inFlight) return;
-		inFlight = true;
+		const token = Symbol("compaction");
+		inFlight = token;
 		const usage = lastUsage;
 		const config = deps.config();
+		const failedRequest = (message: string) => {
+			inFlight = undefined;
+			controller.failed(usage);
+			resume = false;
+			why = undefined;
+			deps.notify(`compaction failed: ${message}`, "error");
+			changed();
+		};
 		try {
 			ctx.compact({
 				customInstructions: controller.state().handoff,
 				onComplete: (result) => {
-					inFlight = false;
-					const state = controller.state();
-					controller.compacted();
-					const compactor = (result as { details?: { compactor?: unknown } } | undefined)?.details?.compactor;
-					bus.emit(CHANNELS.done, { reason: state.reason, why, handoff: state.handoff !== undefined, tokensBefore: usage?.tokens, strategy: config.strategy, compactor });
-					if (resume) pi.sendMessage({ customType: RESUME_TYPE, content: RESUME_TEXT, display: false }, { triggerTurn: true, deliverAs: "followUp" });
-					resume = false;
-					contributions = [];
-					why = undefined;
-					changed();
+					// Superseded (Pi's own threshold compaction already ended the cycle): nothing left to do.
+					if (inFlight !== token) return;
+					const r = result as { tokensBefore?: unknown; details?: { compactor?: unknown } } | undefined;
+					const tokensBefore = typeof r?.tokensBefore === "number" ? r.tokensBefore : usage?.tokens;
+					finish(tokensBefore, r?.details?.compactor, config);
 				},
 				onError: (error) => {
-					inFlight = false;
-					controller.failed(usage ?? { tokens: 0, percent: 0, contextWindow: 0 });
-					resume = false;
-					why = undefined;
-					deps.notify(`compaction failed: ${error.message}`, "error");
-					changed();
+					if (inFlight !== token) return;
+					failedRequest(error.message);
 				},
 			});
 		} catch (error) {
-			inFlight = false;
-			controller.failed(usage ?? { tokens: 0, percent: 0, contextWindow: 0 });
-			resume = false;
-			why = undefined;
-			deps.notify(`compaction failed: ${error instanceof Error ? error.message : String(error)}`, "error");
-			changed();
+			failedRequest(error instanceof Error ? error.message : String(error));
 		}
 	};
 
 	const fail = (message: string) => {
-		controller.failed(lastUsage ?? { tokens: 0, percent: 0, contextWindow: 0 });
+		controller.failed(lastUsage);
 		resume = false;
 		why = undefined;
 		deps.notify(`compaction failed: ${message}`, "error");
@@ -245,9 +277,10 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 
 	const handleBoundary = (boundary: Boundary, outcome: string, ctx: Ctx, pendingTools: boolean, entries: readonly unknown[], context: unknown) => {
 		if (outcome !== "completed") {
-			if (outcome === "aborted") controller.abort();
+			if (outcome === "aborted") abortCycle();
 			return undefined;
 		}
+		stopIfDisabled(deps.config());
 		const phaseBefore = controller.state().phase;
 		// The handoff is in: the run is settling, so compact now (the agent was told to stop after compaction_ready).
 		if (phaseBefore === "compacting" && boundary === "settle") {
@@ -295,8 +328,9 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 	pi.on("agent_before_settle", (event, ctx) => onBoundary("settle", event.outcome, ctx, false, event.entries, event.context) as Promise<BoundaryResult | undefined>);
 	pi.on("agent_settled", (event, ctx) => {
 		if (event.aborted) {
-			controller.abort();
-			resume = false;
+			abortCycle();
+		} else if (stopIfDisabled(deps.config())) {
+			// Turned off while the handoff was ready: Pi's default compaction applies.
 		} else if (controller.state().phase === "compacting") {
 			// Still compacting once idle: Pi's own compaction (the Pi route's settle, or `/compactor now` during a run).
 			// A boundary compaction already left the phase, so this never compacts twice.
@@ -312,10 +346,12 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 			const usage = readUsage(ctx);
 			if (usage && controller.nativeCompaction(event.reason, usage, config) === "cancel") return { cancel: true };
 		}
-		if (!config.enabled) return undefined;
 		const state = controller.state();
-		// Only the compaction this cycle asked for (ctx.compact reports "manual") may use the cycle's handoff.
-		const ours = event.reason === "manual" && state.phase === "compacting";
+		// The compaction this cycle asked for (ctx.compact reports "manual"), or Pi's threshold compaction that landed
+		// while the handoff is ready, may use the cycle's handoff. Overflow never does.
+		const ours = (event.reason === "manual" || event.reason === "threshold") && state.phase === "compacting";
+		// Disabled: Pi compacts as usual, except for the compaction the (manual) cycle asked for.
+		if (!config.enabled && !ours) return undefined;
 		try {
 			const summarize = summarizer(ctx, config, event.signal);
 			const built = await buildCompaction({
@@ -342,10 +378,18 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 		}
 	});
 	pi.on("session_compact", (event) => {
-		// Pi compacted on its own (overflow, or the user ran /compact): our cycle is moot.
-		if (event.reason !== "manual" || controller.state().phase !== "compacting") {
-			controller.compacted();
-			resume = false;
+		const entry = (event as { compactionEntry?: { tokensBefore?: unknown; details?: { compactor?: unknown } } }).compactionEntry;
+		const phase = controller.state().phase;
+		if (phase === "compacting" && event.reason === "manual" && inFlight) {
+			// Our own ctx.compact: its onComplete finishes the cycle.
+		} else if (phase === "compacting" && (event.reason === "manual" || event.reason === "threshold")) {
+			// Pi's compaction used the cycle's handoff (see session_before_compact): it is the cycle's compaction.
+			finish(typeof entry?.tokensBefore === "number" ? entry.tokensBefore : lastUsage?.tokens, entry?.details?.compactor, deps.config());
+			return;
+		} else {
+			// Pi compacted on its own (overflow, or the user ran /compact): our cycle is moot.
+			inFlight = undefined;
+			dropCycle();
 		}
 		changed();
 	});
@@ -395,8 +439,9 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 		sections,
 		/** `/compactor now`. */
 		request(ctx: Ctx & { isIdle(): boolean }) {
-			const usage = readUsage(ctx) ?? { tokens: 0, percent: 0, contextWindow: 0 };
-			lastUsage = usage;
+			// Unknown usage stays unknown: the controller sets its baselines at the first boundary with a real measurement.
+			const usage = readUsage(ctx);
+			if (usage) lastUsage = usage;
 			const config = deps.config();
 			const decision = controller.request(usage, config);
 			if (decision.action === "compact") {
@@ -409,8 +454,7 @@ export function registerCycle(pi: ExtensionAPI, deps: CycleDeps) {
 			changed();
 		},
 		abort() {
-			controller.abort();
-			resume = false;
+			abortCycle();
 			changed();
 		},
 	};

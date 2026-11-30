@@ -144,6 +144,8 @@ The editor writes these files, which are storage only:
 - Global: `~/.pi/agent/extensions/pi-compactor/config.json`
 - Project: `.pi/compactor.json`
 
+The project file is honored only when Pi trusts the project (`ctx.isProjectTrusted()`). In an untrusted project it is ignored, model overrides included, with the warning `project settings ignored: project not trusted`, and `/compactor on|off` and the editor's project scopes refuse to write it. Pi's own `compaction.keepRecentTokens` is read with the same trust. A Pi without `isProjectTrusted` keeps the previous behavior.
+
 Per-model overrides live under `"models": { "provider/modelId": { ... } }`. Invalid values are ignored with a warning. A `softThreshold` that is not below `hardThreshold` is adjusted to `hardThreshold - 5`.
 
 | Key | Default | Meaning |

@@ -7,7 +7,7 @@ import { measureSession } from "./history.ts";
 import { runSettingsEditor } from "./settings-ui.ts";
 import type { Settings } from "./wire.ts";
 
-export type CommandCtx = Pick<ExtensionCommandContext, "cwd" | "hasUI" | "ui" | "model" | "getContextUsage" | "compact" | "isIdle" | "sessionManager">;
+export type CommandCtx = Pick<ExtensionCommandContext, "cwd" | "hasUI" | "ui" | "model" | "getContextUsage" | "compact" | "isIdle" | "sessionManager"> & Partial<Pick<ExtensionCommandContext, "isProjectTrusted">>;
 export type Level = "info" | "warning" | "error";
 
 export interface CommandDeps {

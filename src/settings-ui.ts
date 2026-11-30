@@ -112,6 +112,10 @@ export async function runSettingsEditor(ctx: SettingsCtx, deps: SettingsDeps): P
 		const label = await ui.select("Compactor settings: scope", choices.map((c) => c.label));
 		const choice = choices.find((c) => c.label === label);
 		if (!choice) return;
+		if (choice.scope === "project" && !deps.store().projectTrusted) {
+			deps.say(`${deps.store().paths.project}: project not trusted; project settings cannot be changed (use the global scope or trust this project in Pi)`, "error");
+			continue;
+		}
 		for (;;) {
 			const config = deps.current();
 			const rows = FIELDS.map((f) => {
