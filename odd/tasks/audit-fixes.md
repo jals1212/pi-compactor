@@ -52,3 +52,4 @@ Slice boundary: the branch passed ~400 authored lines at bdfae03 (565) and reach
 - L1 (user, verbatim): "ahora quiero auditoría total de este repo"
 - L2 (user choice after the consolidated report): "Arreglar las 3 fases" — "Todo, en commits por fase sobre feat/compactor, con su documento ODD de seguimiento".
 - L3: audit findings by three read-only judges, all reproduced; summary in Engram observation 6408 (topic pi-compactor/audit-2026-11).
+- L4 (user, after the close report): "seguimos" → chose "Arreglar las advertencias R1-001 y R3-001" (native review review-c27d73792277d805 advisories); delivery shape when publishing: "PR encadenados".

@@ -92,9 +92,10 @@ test("fakePi and test temp dirs are removed when the test file ends", () => {
 			file,
 			[`import { test } from "node:test";`, `import { fakePi, tempDir } from ${JSON.stringify(helpers)};`, `test("makes dirs", () => { fakePi(); fakePi(); tempDir("compactor-extra-"); });`, `test("and again in a later test", () => { fakePi(); });`].join("\n"),
 		);
+		// os.tmpdir() reads TMPDIR on POSIX and TEMP/TMP on Windows: redirect all three so the check holds everywhere.
 		// A nested `node --test` inherits NODE_TEST_CONTEXT and then reports through the parent instead of exiting nonzero.
 		const { NODE_TEST_CONTEXT: _context, ...env } = process.env;
-		const run = spawnSync(process.execPath, ["--test", file], { env: { ...env, TMPDIR: scratch }, encoding: "utf8" });
+		const run = spawnSync(process.execPath, ["--test", file], { env: { ...env, TMPDIR: scratch, TEMP: scratch, TMP: scratch }, encoding: "utf8" });
 		assert.equal(run.status, 0, run.stdout + run.stderr);
 		assert.deepEqual(readdirSync(scratch), []);
 	} finally {

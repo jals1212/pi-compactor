@@ -24,7 +24,7 @@
 - Fixed: config writes use a random exclusive temp file, fsync, keep symlinks and file mode (0600 for new files), and never follow a project symlink outside the project.
 - Fixed: config warnings quote unknown keys and model names; a UTF-8 BOM is accepted; a non-object `models` is rejected instead of mangled.
 - Fixed: model ids with spaces are valid; resetting an unset setting writes nothing; a whitespace-only `preflight.template` means the built-in one.
-- Added: type check (`tsc --noEmit` against the pinned Pi 1.6.1) run by `npm test` and the release workflow (`npm ci --ignore-scripts`); a smoke test loads `extensions/compactor.ts`.
+- Added: type check (`tsc --noEmit` against the pinned Pi 1.6.1) run by `npm test` and by a separate `check` job of the release workflow (`npm ci --ignore-scripts`, no OIDC token), which the staging job waits on; a smoke test loads `extensions/compactor.ts`.
 - Changed: the test double follows Pi's compaction sequence and defaults to the `tui` mode; test temp dirs are removed after each test file.
 - Removed: the unused `@earendil-works/pi-tui` peer dependency.
 - Fixed (docs): the global config path is `<Pi agent dir>/extensions/pi-compactor/config.json` (default `~/.pi/agent`).
