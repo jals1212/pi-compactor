@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+Compaction count and fresh-start advice in the footer, plus the fixes of a full audit: project trust, the compaction cycle, config writes, pins, pruning, commands, and a type-checked release.
+
+Breaking: `/compactor unpin` is removed (it could only refuse); count and token settings reject fractions; a project file is ignored in a project Pi does not trust.
 
 - Footer counts the session's compactions (`🗜️ 3× · 88k to compact`) and advises `start fresh` when the last compaction carries over at least `freshStartCarryover` (default 25%) of a fresh session's room. Derived from the session entries; nothing new is stored.
 - `/compactor status` reports the session's compactions and carry-over.
