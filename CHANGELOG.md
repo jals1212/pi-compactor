@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Fixed: a message larger than the summary model's context window (for example, a very large pasted file) no longer makes the compaction summary fail with "Prompt is too long". The largest messages are cut in the summary input only, keeping their beginning and end with a `[…truncated by the compactor: ~N tokens omitted, too large to summarize]` marker; smaller messages stay whole and the session is never changed.
+
 ## 0.2.0
 
 Compaction count and fresh-start advice in the footer, plus the fixes of a full audit: project trust, the compaction cycle, config writes, pins, pruning, commands, and a type-checked release.

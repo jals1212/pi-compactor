@@ -48,10 +48,55 @@ export function buildPrompt(conversation: string, request: SummarizeRequest): st
 	return parts.join("\n\n");
 }
 
+/** Conservative characters per token when fitting the prompt to the summary model's window (code and JSON run denser than 4). */
+const CHARS_PER_TOKEN = 3;
+const SEPARATOR = "\n\n";
+
+function elision(omittedChars: number): string {
+	return `[…truncated by the compactor: ~${Math.ceil(omittedChars / 4)} tokens omitted, too large to summarize]`;
+}
+/** Longest marker the cut can add, so its length is reserved before choosing the cap. */
+const MAX_ELISION = elision(Number.MAX_SAFE_INTEGER).length + 2;
+
+function cut(text: string, cap: number): string {
+	if (text.length <= cap) return text;
+	const head = Math.ceil(cap / 2);
+	const tail = cap - head;
+	return `${text.slice(0, head)}\n${elision(text.length - cap)}\n${tail > 0 ? text.slice(text.length - tail) : ""}`;
+}
+
+/**
+ * Serializes the conversation to fit `available` characters. When it does not fit, each message is serialized alone
+ * and the largest ones are cut to one shared cap (head and tail kept, marker in between); smaller messages stay whole.
+ * A single pasted file larger than the window then no longer makes the summary fail with "prompt is too long".
+ */
+export function fitConversation(messages: unknown[], serialize: (messages: unknown[]) => string, available: number | undefined): string {
+	const whole = serialize(messages);
+	if (available === undefined || whole.length <= available) return whole;
+	const parts = messages.map((m) => serialize([m])).filter((p) => p.length > 0);
+	let remaining = Math.max(0, available - parts.length * (SEPARATOR.length + MAX_ELISION));
+	const sizes = parts.map((p) => p.length).sort((a, b) => a - b);
+	let cap = Number.POSITIVE_INFINITY;
+	for (let i = 0; i < sizes.length; i++) {
+		const share = Math.floor(remaining / (sizes.length - i));
+		if (sizes[i] > share) {
+			cap = share;
+			break;
+		}
+		remaining -= sizes[i];
+	}
+	return parts.map((p) => cut(p, cap)).join(SEPARATOR);
+}
+
 export function createSummarizer(deps: SummarizerDeps) {
 	return async (request: SummarizeRequest): Promise<{ text: string; usage?: unknown }> => {
 		const model = pickModel(deps);
-		const prompt = buildPrompt(deps.serialize(request.messages), request);
+		const window = (model as { contextWindow?: number }).contextWindow;
+		const available =
+			typeof window === "number" && window > 0
+				? Math.max(0, (window - SUMMARY_MAX_TOKENS) * CHARS_PER_TOKEN - buildPrompt("", request).length)
+				: undefined;
+		const prompt = buildPrompt(fitConversation(request.messages, deps.serialize, available), request);
 		const response = (await deps.ctx.modelRegistry.complete(
 			model,
 			{ messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] },

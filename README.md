@@ -45,6 +45,8 @@ Pi's own threshold compaction is cancelled while pi-compactor still has headroom
 
 Every strategy also keeps pins verbatim (the original request, user corrections, manual pins) and the cumulative lists of read and modified files.
 
+The LLM summary has to fit the summary model's context window. When the discarded part does not fit (for example, a very large pasted file), the largest messages are cut in the summary input only, keeping their beginning and end with a `[…truncated by the compactor: ~N tokens omitted, too large to summarize]` marker. Smaller messages stay whole, and the session itself is never changed.
+
 ## Footer status
 
 With a UI, the footer always shows a `🗜️` status (status key `compactor`). The distance is measured against your own `softThreshold` for the current model, not Pi's built-in threshold.

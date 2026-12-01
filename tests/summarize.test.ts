@@ -90,3 +90,54 @@ test("joins text blocks and ignores the others", async () => {
 	f.setReply({ content: [{ type: "thinking" }, { type: "text", text: "a" }, { type: "text", text: "b" }], stopReason: "stop" });
 	assert.deepEqual(await summarize({ messages: [] }), { text: "a\nb", usage: undefined });
 });
+
+// Oversized input: one pasted file larger than the summary model's context window.
+const joinSerialize = (messages: unknown[]) => messages.map(String).join("\n\n");
+
+function sized(contextWindow: number | undefined) {
+	const f = fakePi({ model: { provider: "anthropic", id: "opus", contextWindow } });
+	const summarize = createSummarizer({ ctx: f.ctx as never, summaryModel: null, serialize: joinSerialize });
+	return { f, summarize };
+}
+
+test("a message larger than the summary model's window is cut with a marker, keeping its head and tail and the other messages", async () => {
+	const { f, summarize } = sized(20_000);
+	const huge = `HEAD${"x".repeat(200_000)}TAIL`;
+	await summarize({ messages: ["first request", huge, "last reply"] });
+	const text: string = f.completions[0].context.messages[0].content[0].text;
+	assert.match(text, /first request/);
+	assert.match(text, /last reply/);
+	assert.match(text, /HEAD/);
+	assert.match(text, /TAIL/);
+	assert.match(text, /\[…truncated by the compactor: ~\d+ tokens omitted, too large to summarize\]/);
+	// Fits the window with room for the summary: at most ~3 characters per token of (window - SUMMARY_MAX_TOKENS).
+	assert.ok(text.length <= (20_000 - 8192) * 3, `prompt has ${text.length} characters`);
+});
+
+test("many medium messages that together overflow the window are cut to fit", async () => {
+	const { f, summarize } = sized(20_000);
+	const messages = Array.from({ length: 40 }, (_, i) => `M${i}:${"y".repeat(4_000)}`);
+	await summarize({ messages });
+	const text: string = f.completions[0].context.messages[0].content[0].text;
+	assert.ok(text.length <= (20_000 - 8192) * 3, `prompt has ${text.length} characters`);
+	assert.match(text, /truncated by the compactor/);
+});
+
+test("a conversation that fits is serialized once, unchanged", async () => {
+	const calls: number[] = [];
+	const f = fakePi({ model: { provider: "anthropic", id: "opus", contextWindow: 200_000 } });
+	const summarize = createSummarizer({ ctx: f.ctx as never, summaryModel: null, serialize: (m) => (calls.push(m.length), joinSerialize(m)) });
+	await summarize({ messages: ["a", "b"] });
+	assert.deepEqual(calls, [2]);
+	const text: string = f.completions[0].context.messages[0].content[0].text;
+	assert.match(text, /<conversation>\na\n\nb\n<\/conversation>/);
+	assert.doesNotMatch(text, /truncated by the compactor/);
+});
+
+test("without a known context window the conversation is not cut", async () => {
+	const { f, summarize } = sized(undefined);
+	const huge = "z".repeat(500_000);
+	await summarize({ messages: [huge] });
+	const text: string = f.completions[0].context.messages[0].content[0].text;
+	assert.ok(text.includes(huge));
+});
