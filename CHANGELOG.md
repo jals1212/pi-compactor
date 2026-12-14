@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Changed: `/compactor settings` shows the settings as one list (pi-tui `SettingsList`) instead of chained dialogs, following the menu standard shared with pi-claude-relay: ↑↓ move · Space previews a value without saving · Enter saves it · a value not yet saved is marked "(Enter to save)" · moving to another row or Esc discards it. Numbers, the summary model and the template open their dialog with Enter and the list reopens with the new value; `inherit` resets a setting in the scope. The scope choice, untrusted-project refusal, validation and `saved …` / `reset …` messages are unchanged. Without an interactive TUI list (or if pi-tui cannot load) the previous dialog editor is used.
+- Added: `src/menu-standard.ts`, the menu standard as one importless file (copied verbatim from pi-claude-relay).
+
 ## 0.2.1
 
 - Fixed: a message larger than the summary model's context window (for example, a very large pasted file) no longer makes the compaction summary fail with "Prompt is too long". The largest messages are cut in the summary input only, keeping their beginning and end with a `[…truncated by the compactor: ~N tokens omitted, too large to summarize]` marker; smaller messages stay whole and the session is never changed.
