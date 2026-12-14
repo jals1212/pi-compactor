@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.0
+
+- Changed: `/compactor settings` shows the settings as one list (pi-tui `SettingsList`) instead of chained dialogs, and it works like Pi's own `/settings`: type to search · ↑↓ move · Enter or Space changes an on/off or choice value and saves it at once · Esc cancels. Numbers, the summary model and the template open their dialog with Enter and the list reopens on the same row with the new value; `inherit` resets a setting in the scope. The scope choice, untrusted-project refusal, validation and `saved …` / `reset …` messages are unchanged. Without an interactive TUI list (or if pi-tui cannot load) the previous dialog editor is used.
+
 ## 0.2.1
 
 - Fixed: a message larger than the summary model's context window (for example, a very large pasted file) no longer makes the compaction summary fail with "Prompt is too long". The largest messages are cut in the summary input only, keeping their beginning and end with a `[…truncated by the compactor: ~N tokens omitted, too large to summarize]` marker; smaller messages stay whole and the session is never changed.

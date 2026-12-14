@@ -131,13 +131,15 @@ Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advis
 | `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`); warns when a model override keeps the effective setting unchanged |
 | `/compactor plan` | Describe what the next compaction would do, without doing it |
 | `/compactor pin <text>` | Pin text that survives every compaction in this session; `pin` alone lists pins. Warns when the pin is larger than `pins.maxTokens`. Pins cannot be removed: Pi has no API to delete session entries |
-| `/compactor settings` | Interactive editor for every setting |
+| `/compactor settings` | Interactive settings list for every setting, like Pi's `/settings` (type to search · Enter/Space change · Esc cancel) |
 
 Pins are session entries and Pi cannot remove them; a new session starts without pins.
 
 ## Settings
 
-Edit every setting with `/compactor settings`. You first pick a scope: global, project, or the current model in either file. The editor validates values and shows the effective value next to the scope's own value; *Reset* makes a key inherit from the lower layer again.
+Edit every setting with `/compactor settings`. You first pick a scope: global, project, or the current model in either file. The editor validates values and shows the effective value and the scope's own value (or `inherit`) in each row's description; choosing `inherit` makes a key inherit from the lower layer again.
+
+In the interactive TUI the settings are one list (Pi's own settings-list component) that works like Pi's `/settings`: type to search · ↑↓ move · Enter or Space changes an on/off or choice value and saves it at once (`saved …` / `reset …`; choosing `inherit` resets it in the scope) · Esc cancels. Numbers, the summary model and the preflight template open a dialog with Enter (choose *Edit value* or *Reset (inherit)*, then type), and the list opens again on the same row with the new value. *Change scope…* at the end of the list goes back to the scope choice; Esc closes the editor. Without an interactive TUI list (no `ui.custom`, print/JSON/RPC mode, or `@earendil-works/pi-tui` failing to load, which is reported with a warning) the same settings are edited with chained select/input/editor dialogs.
 
 Precedence: defaults < global < project < global model override < project model override.
 
