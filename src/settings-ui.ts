@@ -1,17 +1,27 @@
 // TUI settings editor (`/compactor settings`): pick a scope (global, project, or the current model in either file),
-// then view and edit every setting. In the interactive TUI the settings are one pi-tui `SettingsList` that follows the menu
-// standard (src/menu-standard.ts: Space previews, Enter saves); free-text settings open Pi's dialogs (input, editor) with Enter.
+// then view and edit every setting. In the interactive TUI the settings are one stock pi-tui `SettingsList`, like Pi's own
+// /settings (type to search; Enter and Space change an on/off or choice value and save it at once); free-text settings open
+// Pi's dialogs (input, editor) with Enter.
 // Without a usable list (no `ui.custom`, not the TUI, pi-tui failing to load) every setting is edited with dialogs only.
 // Files are storage only; every write goes through the store, which validates, and every typed value through `parseValue`,
 // whose error is shown as feedback. The pi-tui pieces are loaded lazily (`loadTuiLib`), never at module load.
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { describeKind, FIELDS, getPath, parseValue, type CompactorConfig, type Field } from "./config.ts";
-import { createStandardMenu, type StandardItem } from "./menu-standard.ts";
 import type { Scope, Store } from "./store.ts";
+
+/** A row of the pi-tui `SettingsList`. */
+interface ListItem {
+	id: string;
+	label: string;
+	description?: string;
+	currentValue: string;
+	values?: string[];
+	submenu?: (currentValue: string, done: (selectedValue?: string) => void) => unknown;
+}
 
 /** The pi-tui / pi-coding-agent pieces the list needs. */
 export interface TuiLib {
-	SettingsList: new (items: any[], maxVisible: number, theme: unknown, onChange: (id: string, value: string) => void, onCancel: () => void) => {
+	SettingsList: new (items: any[], maxVisible: number, theme: unknown, onChange: (id: string, value: string) => void, onCancel: () => void, options?: { enableSearch?: boolean }) => {
 		capturesViewportInput?: boolean;
 		render(width: number): readonly string[];
 		invalidate(): void;
@@ -20,14 +30,12 @@ export interface TuiLib {
 	};
 	getSettingsListTheme(): unknown;
 	truncateToWidth?(text: string, width: number, ellipsis?: string): string;
-	/** pi-tui's key matcher (`matchesKey("\r", "enter")`): tells Enter (save) from Space (preview). Missing: raw "\r" / "\n" is Enter. */
-	matchesKey?(data: string, keyId: string): boolean;
 }
 
 /** Loads the TUI pieces from the host Pi; a failure means "no list" (the caller falls back to dialogs). */
 export async function loadTuiLib(): Promise<TuiLib> {
 	const [tui, pi] = await Promise.all([import("@earendil-works/pi-tui"), import("@earendil-works/pi-coding-agent")]);
-	return { SettingsList: tui.SettingsList as any, truncateToWidth: tui.truncateToWidth as any, getSettingsListTheme: pi.getSettingsListTheme as any, matchesKey: tui.matchesKey as any };
+	return { SettingsList: tui.SettingsList as any, truncateToWidth: tui.truncateToWidth as any, getSettingsListTheme: pi.getSettingsListTheme as any };
 }
 
 export interface SettingsDeps {
@@ -183,7 +191,7 @@ export async function runSettingsEditor(ctx: SettingsCtx, deps: SettingsDeps): P
 				done(undefined);
 			};
 			const closedView = () => ({ render: () => [] as string[], invalidate() {}, handleInput() {} });
-			const items: StandardItem[] = FIELDS.map((field) => {
+			const items: ListItem[] = FIELDS.map((field) => {
 				const own = ownValue(choice, field.key);
 				const base = { id: field.key, label: field.key, description: describe(choice, field) };
 				if (field.kind.type === "boolean" || field.kind.type === "enum") {
@@ -196,9 +204,8 @@ export async function runSettingsEditor(ctx: SettingsCtx, deps: SettingsDeps): P
 			});
 			items.push({ id: SCOPE_ID, label: CHANGE_SCOPE, description: "Go back to the scope choice.", currentValue: "", submenu: () => (close({ kind: "scope" }), closedView()) });
 			const listTheme: any = lib.getSettingsListTheme();
-			let view: StandardItem[] = [];
-			// Menu standard: this runs on Enter for a value previewed with Space (never on Space).
-			const onSave = (id: string, value: string) => {
+			// Like Pi's /settings: the list calls this as soon as Enter or Space changes a value.
+			const onChange = (id: string, value: string) => {
 				const field = FIELDS.find((candidate) => candidate.key === id);
 				if (!field) return;
 				let ok: boolean;
@@ -213,32 +220,20 @@ export async function runSettingsEditor(ctx: SettingsCtx, deps: SettingsDeps): P
 				}
 				// A refused save: reopen to show the stored values. A saved one: refresh what the rows say about the effective values.
 				if (!ok) return close({ kind: "reload", select: id });
-				for (const item of view) {
+				for (const item of items) {
 					const known = FIELDS.find((candidate) => candidate.key === item.id);
 					if (known) item.description = describe(choice, known);
 				}
 			};
-			const menu = createStandardMenu({
-				items,
-				createList: (viewItems, onChange, onCancel) => {
-					view = viewItems;
-					const list = new lib.SettingsList(viewItems, Math.min(viewItems.length + 2, 15), listTheme, onChange, onCancel);
-					if (select !== undefined) (list as any).selectItem?.(select);
-					return list;
-				},
-				onSave,
-				onCancel: () => close({ kind: "done" }),
-				// pi-tui's own Enter test when it is available (it also knows the Kitty protocol's Enter); otherwise raw "\r" / "\n".
-				isEnter: lib.matchesKey ? (data) => { try { return lib.matchesKey!(data, "enter"); } catch { return false; } } : undefined,
-				hint: (text) => (typeof listTheme?.hint === "function" ? listTheme.hint(text) : text),
-			});
+			const list = new lib.SettingsList(items, Math.min(items.length + 2, 15), listTheme, onChange, () => close({ kind: "done" }), { enableSearch: true });
+			if (select !== undefined) (list as any).selectItem?.(select);
 			const title = `Compactor settings: scope: ${choice.label}`;
 			return {
-				get capturesViewportInput() { return menu.capturesViewportInput; },
-				render: (width: number) => [theme?.fg ? theme.fg("accent", theme.bold ? theme.bold(title) : title) : title, "", ...menu.render(width)],
-				invalidate: () => menu.invalidate(),
-				handleInput: (data: string) => { menu.handleInput(data); tui?.requestRender?.(); },
-				handleMouse: (event: unknown) => menu.handleMouse(event),
+				get capturesViewportInput() { return list.capturesViewportInput; },
+				render: (width: number) => [theme?.fg ? theme.fg("accent", theme.bold ? theme.bold(title) : title) : title, "", ...list.render(width)],
+				invalidate: () => list.invalidate(),
+				handleInput: (data: string) => { list.handleInput?.(data); tui?.requestRender?.(); },
+				handleMouse: (event: unknown) => list.handleMouse?.(event),
 			};
 		}) as any);
 		return outcome;

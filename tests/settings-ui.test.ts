@@ -160,10 +160,9 @@ test("every setting can be edited from the TUI", async () => {
 	}
 });
 
-// ---- the settings list (menu standard): Space previews, Enter saves ----
+// ---- the settings list: pi-tui's stock SettingsList, like Pi's own /settings (Enter and Space change and save at once) ----
 
 const ENTER = "\r", SPACE = " ", UP = "\x1b[A", DOWN = "\x1b[B", ESC = "\x1b";
-const STANDARD_HINT_TEXT = "↑↓ move · space change · enter save or open · esc cancel";
 
 /** Mimics pi-tui's SettingsList: Enter and Space both activate (a values item cycles and reports at once, a submenu item opens), up/down wrap, Esc cancels. */
 class FakeSettingsList {
@@ -173,7 +172,10 @@ class FakeSettingsList {
 	items: any[];
 	onChange: (id: string, v: string) => void;
 	onCancel: () => void;
-	constructor(items: any[], _max: number, _theme: unknown, onChange: (id: string, v: string) => void, onCancel: () => void) {
+	/** The 6th constructor argument of every list built (pi-tui's `{ enableSearch }`). */
+	static options: unknown[] = [];
+	constructor(items: any[], _max: number, _theme: unknown, onChange: (id: string, v: string) => void, onCancel: () => void, options?: unknown) {
+		FakeSettingsList.options.push(options);
 		this.items = items;
 		this.onChange = onChange;
 		this.onCancel = onCancel;
@@ -221,7 +223,6 @@ const fakeLib = (): TuiLib => ({
 	SettingsList: FakeSettingsList as any,
 	getSettingsListTheme: () => ({ hint: (t: string) => t }),
 	truncateToWidth: (t) => t,
-	matchesKey: (data, key) => key === "enter" && data === ENTER,
 });
 
 /**
@@ -276,8 +277,8 @@ test("the list shows one row per setting plus Change scope…, after the scope c
 	assert.ok(rowIn(frame, "softThreshold").endsWith("60"), rowIn(frame, "softThreshold"));
 	assert.ok(rowIn(frame, "strategy").endsWith("inherit"));
 	assert.ok(rowIn(frame, "enabled").endsWith("inherit"));
-	assert.ok(frame.some((l) => l.includes(STANDARD_HINT_TEXT)), "the standard's hint replaces the list's");
-	assert.ok(!frame.some((l) => l.includes("enter/space to change")));
+	assert.ok(frame.some((l) => l.includes("enter/space to change")), "the list's own hint stays");
+	assert.ok(!frame.some((l) => l.includes("Enter to save")));
 });
 
 test("a row's description gives the effective value, the scope's own value and the accepted values", async () => {
@@ -291,59 +292,51 @@ test("a row's description gives the effective value, the scope's own value and t
 	assert.ok(desc.includes("Effective: 60") && desc.includes("project: 60") && desc.includes("a number from 1 to 99"), desc);
 });
 
-test("Space on a setting previews the next value and writes nothing", async () => {
+test("the list is built with search enabled (type to search, like Pi's /settings)", async () => {
 	const { f, api } = await setup();
-	const screens = withCustom(f, [...downTo("strategy"), SPACE]);
+	FakeSettingsList.options.length = 0;
+	withCustom(f, []);
 	f.answers(pick("global"));
 	await run(f, api);
-	const frames = screens[0];
-	assert.ok(selectedRow(frames.at(-1)!).endsWith("summary (Enter to save)"), selectedRow(frames.at(-1)!));
-	assert.equal(existsSync(api.settings.store().paths.global), false);
-	assert.deepEqual(savedNotes(f), []);
-	assert.equal(api.settings.current().strategy, "hybrid");
+	assert.deepEqual(FakeSettingsList.options, [{ enableSearch: true }]);
 });
 
-test("Enter saves the value shown once, with today's message, and the row loses its mark", async () => {
+for (const [name, key] of [["Space", SPACE], ["Enter", ENTER]] as const) {
+	test(`${name} on a setting changes the value and saves it at once, once, with today's message`, async () => {
+		const { f, api } = await setup();
+		const path = api.settings.store().paths.global;
+		const screens = withCustom(f, [...downTo("strategy"), key]);
+		f.answers(pick("global"));
+		await run(f, api);
+		assert.deepEqual(file(path), { strategy: "summary" });
+		assert.deepEqual(savedNotes(f), [[`saved strategy = summary (global: ${path})`, "info"]]);
+		const last = screens[0].at(-1)!;
+		assert.ok(selectedRow(last).endsWith("summary"), selectedRow(last));
+		assert.ok(!last.some((l) => l.includes("Enter to save")), "no preview mark");
+		assert.equal(api.settings.current().strategy, "summary");
+		assert.equal(f.dialogs.length, 1, "no extra dialog");
+	});
+}
+
+test("a boolean cycles inherit, true, false and each change is saved at once", async () => {
 	const { f, api } = await setup();
 	const path = api.settings.store().paths.global;
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, ENTER, ENTER]);
+	const screens = withCustom(f, [SPACE, ENTER]);
 	f.answers(pick("global"));
 	await run(f, api);
-	assert.deepEqual(file(path), { strategy: "summary" });
-	assert.deepEqual(savedNotes(f), [[`saved strategy = summary (global: ${path})`, "info"]]);
-	const last = screens[0].at(-1)!;
-	assert.ok(selectedRow(last).endsWith("summary"), selectedRow(last));
-	assert.ok(!selectedRow(last).includes("Enter to save"));
-	assert.equal(api.settings.current().strategy, "summary");
+	assert.ok(selectedRow(screens[0][1]).endsWith("true"), selectedRow(screens[0][1]));
+	assert.ok(selectedRow(screens[0][2]).endsWith("false"));
+	assert.deepEqual(file(path), { enabled: false });
+	assert.deepEqual(savedNotes(f), [[`saved enabled = true (global: ${path})`, "info"], [`saved enabled = false (global: ${path})`, "info"]]);
 });
 
-test("Enter with nothing previewed does not cycle or write", async () => {
-	const { f, api } = await setup();
-	const screens = withCustom(f, [...downTo("strategy"), ENTER]);
-	f.answers(pick("global"));
-	await run(f, api);
-	assert.ok(selectedRow(screens[0].at(-1)!).endsWith("inherit"));
-	assert.equal(existsSync(api.settings.store().paths.global), false);
-	assert.deepEqual(savedNotes(f), []);
-});
-
-test("a boolean cycles inherit, true, false", async () => {
-	const { f, api } = await setup();
-	const screens = withCustom(f, [SPACE, SPACE, ENTER]);
-	f.answers(pick("global"));
-	await run(f, api);
-	assert.ok(selectedRow(screens[0][1]).endsWith("true (Enter to save)"), selectedRow(screens[0][1]));
-	assert.ok(selectedRow(screens[0][2]).endsWith("false (Enter to save)"));
-	assert.deepEqual(file(api.settings.store().paths.global), { enabled: false });
-});
-
-test("choosing inherit and pressing Enter resets the setting in that scope only", async () => {
+test("choosing inherit resets the setting in that scope only, at once", async () => {
 	const { f, api } = await setup();
 	const s = api.settings.store();
 	s.update("global", "strategy", "summary");
 	s.update("project", "strategy", "handoff-only");
-	// project's own value is the last choice: Space wraps to inherit
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, ENTER]);
+	// project's own value is the last choice: the next change wraps to inherit
+	const screens = withCustom(f, [...downTo("strategy"), SPACE]);
 	f.answers(pick("project"));
 	await run(f, api);
 	assert.ok(selectedRow(screens[0].at(-1)!).endsWith("inherit"));
@@ -353,20 +346,9 @@ test("choosing inherit and pressing Enter resets the setting in that scope only"
 	assert.deepEqual(savedNotes(f), [[`reset strategy (project: ${s.paths.project})`, "info"]]);
 });
 
-test("moving to another row discards the preview", async () => {
+test("Esc closes the editor without writing anything", async () => {
 	const { f, api } = await setup();
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, DOWN, UP, ENTER]);
-	f.answers(pick("global"));
-	await run(f, api);
-	const last = screens[0].at(-1)!;
-	assert.ok(rowIn(last, "strategy").endsWith("inherit"), rowIn(last, "strategy"));
-	assert.equal(existsSync(api.settings.store().paths.global), false);
-	assert.deepEqual(savedNotes(f), []);
-});
-
-test("Esc discards the preview, writes nothing and closes the editor", async () => {
-	const { f, api } = await setup();
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, ESC]);
+	const screens = withCustom(f, [...downTo("strategy"), DOWN, UP, ESC]);
 	f.answers(pick("global"));
 	await run(f, api);
 	assert.equal(screens.length, 1);
@@ -427,10 +409,10 @@ test("an untrusted project scope is refused with the same error and no list open
 
 test("after a save the row descriptions show the new effective value", async () => {
 	const { f, api } = await setup();
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, ENTER]);
+	const screens = withCustom(f, [...downTo("strategy"), SPACE]);
 	f.answers(pick("global"));
 	await run(f, api);
-	assert.ok(screens[0][3].find((l) => l.includes("What survives compaction"))!.includes("Effective: hybrid"));
+	assert.ok(screens[0].at(-2)!.find((l) => l.includes("What survives compaction"))!.includes("Effective: hybrid"));
 	const desc = screens[0].at(-1)!.find((l) => l.includes("What survives compaction"))!;
 	assert.ok(desc.includes("Effective: summary") && desc.includes("global: summary"), desc);
 });
@@ -439,7 +421,7 @@ test("a save the store refuses reports the error and shows the stored value agai
 	const { f, api } = await setup();
 	const real = api.settings.store();
 	const store = new Proxy(real, { get: (t, k) => (k === "update" ? () => ({ ok: false, error: "disk full" }) : (t as any)[k]) });
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, ENTER], []);
+	const screens = withCustom(f, [...downTo("strategy"), SPACE], []);
 	f.answers(pick("global"));
 	await run(f, api, { store: () => store });
 	assert.deepEqual(f.notes.at(-1), ["disk full", "error"]);
@@ -449,7 +431,7 @@ test("a save the store refuses reports the error and shows the stored value agai
 
 test("model scope: the list edits models[provider/modelId] of the file chosen", async () => {
 	const { f, api } = await setup();
-	const screens = withCustom(f, [...downTo("strategy"), SPACE, SPACE, ENTER]);
+	const screens = withCustom(f, [...downTo("strategy"), SPACE, SPACE]);
 	f.answers(pick("model anthropic/opus (project"));
 	await run(f, api);
 	assert.deepEqual(file(api.settings.store().paths.project), { models: { "anthropic/opus": { strategy: "hybrid" } } });
@@ -470,23 +452,29 @@ test("without ui.custom, in rpc mode, or when pi-tui cannot load, the dialog edi
 	}
 });
 
-test("through /compactor settings with the host's real pi-tui SettingsList: Space previews and Enter saves", async () => {
+test("through /compactor settings with the host's real pi-tui SettingsList: Enter and Space save at once and typing searches", async () => {
 	const { initTheme } = await import("@earendil-works/pi-coding-agent");
 	initTheme(); // Pi does this at startup; the list's theme needs it
 	const plain = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
 	const strategyRow = (frame: string[]) => frame.map(plain).find((l) => l.includes("strategy "))!;
 	const { f, api } = await setup();
+	const path = api.settings.store().paths.global;
 	const screens = withCustom(f, [...downTo("strategy"), SPACE]);
 	f.answers(pick("global"));
 	await f.command("settings");
 	assert.equal(screens.length, 1);
-	assert.ok(strategyRow(screens[0].at(-1)!).includes("summary (Enter to save)"), strategyRow(screens[0].at(-1)!));
-	assert.ok(screens[0].at(-1)!.map(plain).some((l) => l.includes("enter save or open")), "the standard's hint");
-	assert.equal(existsSync(api.settings.store().paths.global), false);
-	const saved = withCustom(f, [...downTo("strategy"), SPACE, ENTER]);
+	assert.ok(strategyRow(screens[0].at(-1)!).includes("summary"), strategyRow(screens[0].at(-1)!));
+	assert.ok(!screens[0].at(-1)!.map(plain).some((l) => l.includes("Enter to save")));
+	assert.deepEqual(file(path), { strategy: "summary" });
+	const again = withCustom(f, [...downTo("strategy"), ENTER]);
 	f.answers(pick("global"));
 	await f.command("settings");
-	assert.equal(saved.length, 1);
-	assert.deepEqual(file(api.settings.store().paths.global), { strategy: "summary" });
-	assert.ok(strategyRow(saved[0].at(-1)!).endsWith("summary"), strategyRow(saved[0].at(-1)!));
+	assert.equal(again.length, 1);
+	assert.deepEqual(file(path), { strategy: "hybrid" });
+	// type to search: "soft" narrows the list to softThreshold
+	const searched = withCustom(f, [..."soft"]);
+	f.answers(pick("global"));
+	await f.command("settings");
+	const frame = searched[0].at(-1)!.map(plain);
+	assert.ok(frame.some((l) => l.includes("softThreshold ")) && !frame.some((l) => l.includes("strategy ")), frame.join("\n"));
 });

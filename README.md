@@ -131,7 +131,7 @@ Tune it with `freshStartCarryover` in `/compactor settings`: a lower value advis
 | `/compactor on` / `off` | Enable or disable automatic compaction for this project (`.pi/compactor.json`); warns when a model override keeps the effective setting unchanged |
 | `/compactor plan` | Describe what the next compaction would do, without doing it |
 | `/compactor pin <text>` | Pin text that survives every compaction in this session; `pin` alone lists pins. Warns when the pin is larger than `pins.maxTokens`. Pins cannot be removed: Pi has no API to delete session entries |
-| `/compactor settings` | Interactive settings list for every setting (↑↓ move · Space previews · Enter saves) |
+| `/compactor settings` | Interactive settings list for every setting, like Pi's `/settings` (type to search · Enter/Space change · Esc cancel) |
 
 Pins are session entries and Pi cannot remove them; a new session starts without pins.
 
@@ -139,11 +139,7 @@ Pins are session entries and Pi cannot remove them; a new session starts without
 
 Edit every setting with `/compactor settings`. You first pick a scope: global, project, or the current model in either file. The editor validates values and shows the effective value and the scope's own value (or `inherit`) in each row's description; choosing `inherit` makes a key inherit from the lower layer again.
 
-In the interactive TUI the settings are one list (Pi's own settings-list component). On/off and choice settings change with the keys of the [menu standard](#menu-standard): ↑↓ move · Space changes the value as a preview, without saving · Enter saves the value shown (`saved …` / `reset …`) · a value not yet saved is marked "(Enter to save)" · moving to another row or Esc discards it. Numbers, the summary model and the preflight template open their dialog with Enter (choose *Edit value* or *Reset (inherit)*, then type), and the list opens again with the new value. *Change scope…* at the end of the list goes back to the scope choice; Esc closes the editor. Without an interactive TUI list (no `ui.custom`, print/JSON/RPC mode, or `@earendil-works/pi-tui` failing to load, which is reported with a warning) the same settings are edited with chained select/input/editor dialogs.
-
-#### Menu standard
-
-The keys above are one standard for settings menus in this family of packages: ↑↓ move · Space changes the value as a preview, without saving · Enter saves the value shown · a value not yet saved is marked "(Enter to save)" · moving to another item or Esc discards it · free-text settings open their dialog with Enter. pi-tui's own `SettingsList` has Enter and Space both change and save at once, so the compactor wraps it in [`src/menu-standard.ts`](src/menu-standard.ts): a single file with no imports, copied verbatim from [pi-claude-relay](https://github.com/jals1212/pi-claude-relay), that other packages can copy. Give `createStandardMenu` your items, a `createList` that builds the `SettingsList` with the callbacks it passes you, and an `onSave(id, value)`; its header comment documents the keys and the interface. Enter is detected with pi-tui's `matchesKey(data, "enter")` when you pass it as `isEnter` (raw `"\r"` / `"\n"` otherwise) and Space as the raw `" "` that `SettingsList` itself tests. To know which item is selected it reads `SettingsList`'s `selectedIndex`; if it is not a valid index the wrapper falls back to the stock behavior (every change saved at once).
+In the interactive TUI the settings are one list (Pi's own settings-list component) that works like Pi's `/settings`: type to search · ↑↓ move · Enter or Space changes an on/off or choice value and saves it at once (`saved …` / `reset …`; choosing `inherit` resets it in the scope) · Esc cancels. Numbers, the summary model and the preflight template open a dialog with Enter (choose *Edit value* or *Reset (inherit)*, then type), and the list opens again on the same row with the new value. *Change scope…* at the end of the list goes back to the scope choice; Esc closes the editor. Without an interactive TUI list (no `ui.custom`, print/JSON/RPC mode, or `@earendil-works/pi-tui` failing to load, which is reported with a warning) the same settings are edited with chained select/input/editor dialogs.
 
 Precedence: defaults < global < project < global model override < project model override.
 

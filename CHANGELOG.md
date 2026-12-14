@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- Changed: `/compactor settings` shows the settings as one list (pi-tui `SettingsList`) instead of chained dialogs, following the menu standard shared with pi-claude-relay: ↑↓ move · Space previews a value without saving · Enter saves it · a value not yet saved is marked "(Enter to save)" · moving to another row or Esc discards it. Numbers, the summary model and the template open their dialog with Enter and the list reopens with the new value; `inherit` resets a setting in the scope. The scope choice, untrusted-project refusal, validation and `saved …` / `reset …` messages are unchanged. Without an interactive TUI list (or if pi-tui cannot load) the previous dialog editor is used.
-- Added: `src/menu-standard.ts`, the menu standard as one importless file (copied verbatim from pi-claude-relay).
+- Changed: `/compactor settings` shows the settings as one list (pi-tui `SettingsList`) instead of chained dialogs, and it works like Pi's own `/settings`: type to search · ↑↓ move · Enter or Space changes an on/off or choice value and saves it at once · Esc cancels. Numbers, the summary model and the template open their dialog with Enter and the list reopens on the same row with the new value; `inherit` resets a setting in the scope. The scope choice, untrusted-project refusal, validation and `saved …` / `reset …` messages are unchanged. Without an interactive TUI list (or if pi-tui cannot load) the previous dialog editor is used.
 
 ## 0.2.1
 
