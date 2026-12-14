@@ -14,7 +14,7 @@ Everything claimed about Pi or pi-tui behavior must be verified (source, docs or
 ## Tasks
 
 - [x] **T1** S1-S3 — settings list with the standard; tests first; README, CHANGELOG. Route: gentle-ai-worker (context backstop). Commit: ad9b71b (323/323 incl. tsc; RED 17 fail → GREEN; menu-standard.ts identical to the relay's; one test drives the real pi-tui SettingsList; not run in a live Pi TUI; assess medium, review not due; 965 authored lines in one commit)
-- [x] **T2** S4 — drop the Space/Enter layer, stock SettingsList with search; tests, README, CHANGELOG. Route: gentle-ai-worker. Commit: see next commit (RED 10 fail → 308/308 incl. tsc; enableSearch verified in pi-tui 1.6.1; real SettingsList driven in a test; not run in a live TUI)
+- [x] **T2** S4 — drop the Space/Enter layer, stock SettingsList with search; tests, README, CHANGELOG. Route: gentle-ai-worker. Commit: e75c323 (RED 10 fail → 308/308 incl. tsc; enableSearch verified in pi-tui 1.6.1; real SettingsList driven in a test; not run in a live TUI)
 
 ## Log
 
@@ -23,3 +23,4 @@ Everything claimed about Pi or pi-tui behavior must be verified (source, docs or
 - **L3** (user, verbatim): "como funcionaria para mis otros paquetes? la verdad quiero algo estandarizado para mis paquetes". Standard proposed (↑↓ move · Space previews · Enter saves · "(Enter to save)" mark · moving/Esc discards · free text opens its dialog with Enter; reusable piece). User chose: "Sí, ese estándar".
 - **L4** Inventory of the user's packages with settings: pi-compactor (settings editor), pi-spaces (action pickers only), pi-mox and ci-local (none), gentle-shell (single toggle pickers). User (verbatim): "solo compactor sí".
 - **L5** (user, verbatim, in the pi-claude-relay session, with a screenshot of Pi's /settings): "al final me pareció mejor mantener el estandar de Pi" … chose "Sí, así en los dos" (relay and compactor) and added "no enter to save".
+- **L6** (user, verbatim): "sube todo" then "releases". Release 0.3.0: chore(release) commit, PR #6 merged (e5141dc), tag v0.3.0, release run 49416261207 passed, staged on npm (id f4fa64c6-3fe9-4500-aa0f-eb0217b3d944), GitHub release https://github.com/jals1212/pi-compactor/releases/tag/v0.3.0. Pending: 2FA approval.
