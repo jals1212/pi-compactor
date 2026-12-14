@@ -11,7 +11,7 @@ Everything claimed about Pi or pi-tui behavior must be verified (source, docs or
 
 ## Tasks
 
-- [ ] **T1** S1-S3 — settings list with the standard; tests first; README, CHANGELOG. Route: gentle-ai-worker (context backstop). Commit: —
+- [x] **T1** S1-S3 — settings list with the standard; tests first; README, CHANGELOG. Route: gentle-ai-worker (context backstop). Commit: ad9b71b (323/323 incl. tsc; RED 17 fail → GREEN; menu-standard.ts identical to the relay's; one test drives the real pi-tui SettingsList; not run in a live Pi TUI; assess medium, review not due; 965 authored lines in one commit)
 
 ## Log
 
